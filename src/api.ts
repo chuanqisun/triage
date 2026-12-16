@@ -9,13 +9,19 @@ export interface TodoList {
   wellknownListName?: string;
 }
 
+export interface ChecklistItem {
+  id: string;
+  displayName: string;
+  isChecked: boolean;
+}
+
 export interface TodoTask {
   id: string;
   title?: string;
   status?: string;
   lastModifiedDateTime?: string;
   body?: { content?: string };
-  checklistItems?: Array<{ id: string; displayName: string; isChecked: boolean }>;
+  checklistItems?: ChecklistItem[];
   "checklistItems@odata.nextLink"?: string;
 }
 
@@ -58,6 +64,16 @@ async function graphPages<T>(url: string, signal: AbortSignal): Promise<T[]> {
   return out;
 }
 
+const taskUrl = (listId: string, taskId: string) =>
+  `${GRAPH_BASE}/me/todo/lists/${encodeURIComponent(listId)}/tasks/${encodeURIComponent(taskId)}`;
+
+const graphPatch = <T>(url: string, body: unknown) =>
+  graphFetch<T>(url, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
 export const fetchTodoLists = (signal: AbortSignal) =>
   graphPages<TodoList>(`${GRAPH_BASE}/me/todo/lists?$top=100`, signal);
 
@@ -65,30 +81,15 @@ export async function fetchOpenTasks(listId: string, signal: AbortSignal): Promi
   const filter = encodeURIComponent("status ne 'completed'");
   const url = `${GRAPH_BASE}/me/todo/lists/${encodeURIComponent(listId)}/tasks?$filter=${filter}&$top=1000&$expand=checklistItems`;
   const tasks = await graphPages<TodoTask>(url, signal);
-
   for (const t of tasks) {
     const next = t["checklistItems@odata.nextLink"];
-    if (next) {
-      const extra = await graphPages<NonNullable<TodoTask["checklistItems"]>[number]>(next, signal);
-      t.checklistItems = [...(t.checklistItems ?? []), ...extra];
-    }
+    if (next) t.checklistItems = [...(t.checklistItems ?? []), ...(await graphPages<ChecklistItem>(next, signal))];
   }
   return tasks;
 }
 
-export const patchTaskStatus = (
-  listId: string,
-  taskId: string,
-  status: "completed" | "notStarted"
-) =>
-  graphFetch<TodoTask>(
-    `${GRAPH_BASE}/me/todo/lists/${encodeURIComponent(listId)}/tasks/${encodeURIComponent(taskId)}`,
-    {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status }),
-    }
-  );
+export const patchTaskStatus = (listId: string, taskId: string, status: "completed" | "notStarted") =>
+  graphPatch<TodoTask>(taskUrl(listId, taskId), { status });
 
 export const patchChecklistItem = (
   listId: string,
@@ -96,13 +97,9 @@ export const patchChecklistItem = (
   itemId: string,
   isChecked: boolean
 ) =>
-  graphFetch<{ id: string; isChecked: boolean }>(
-    `${GRAPH_BASE}/me/todo/lists/${encodeURIComponent(listId)}/tasks/${encodeURIComponent(taskId)}/checklistItems/${encodeURIComponent(itemId)}`,
-    {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ isChecked }),
-    }
+  graphPatch<{ id: string; isChecked: boolean }>(
+    `${taskUrl(listId, taskId)}/checklistItems/${encodeURIComponent(itemId)}`,
+    { isChecked }
   );
 
 // --- Gemini API (Hydrogen + Decisions 2) ---
@@ -115,17 +112,31 @@ const geminiPost = <T>(path: string, apiKey: string, body: unknown, signal: Abor
     signal,
   });
 
-function formatTask(task: TodoTask): string {
-  const lines = [`Title: ${task.title || "(untitled)"}`];
-  if (task.checklistItems?.length) {
-    lines.push(
-      `Checklist: ${task.checklistItems.map((c) => `${c.isChecked ? "[x]" : "[ ]"} ${c.displayName}`).join("; ")}`
-    );
-  }
-  const notes = task.body?.content?.trim();
-  if (notes) lines.push(`Notes: ${notes.slice(0, 500)}`);
-  return lines.join("\n");
-}
+const formatTask = (t: TodoTask) =>
+  [
+    `Title: ${t.title || "(untitled)"}`,
+    t.checklistItems?.length
+      ? `Checklist: ${t.checklistItems.map((c) => `${c.isChecked ? "[x]" : "[ ]"} ${c.displayName}`).join("; ")}`
+      : "",
+    t.body?.content?.trim() ? `Notes: ${t.body.content.trim().slice(0, 500)}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+const LABEL_SCHEMA = {
+  type: "OBJECT",
+  required: ["labels"],
+  properties: {
+    labels: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        required: ["name", "description"],
+        properties: { name: { type: "STRING" }, description: { type: "STRING" } },
+      },
+    },
+  },
+};
 
 export async function proposeLabels(
   tasks: TodoTask[],
@@ -150,20 +161,7 @@ export async function proposeLabels(
       generationConfig: {
         thinkingConfig: { thinkingLevel: "low" },
         responseMimeType: "application/json",
-        responseSchema: {
-          type: "OBJECT",
-          properties: {
-            labels: {
-              type: "ARRAY",
-              items: {
-                type: "OBJECT",
-                properties: { name: { type: "STRING" }, description: { type: "STRING" } },
-                required: ["name", "description"],
-              },
-            },
-          },
-          required: ["labels"],
-        },
+        responseSchema: LABEL_SCHEMA,
       },
     },
     signal
@@ -182,7 +180,7 @@ export async function scoreTasksAcrossLabels(
   apiKey: string,
   signal: AbortSignal,
   onScore: (taskId: string, scores: number[], done: number, total: number) => void
-): Promise<Record<string, number[]>> {
+): Promise<void> {
   const questions = Object.fromEntries(
     labels.map((l, i) => [
       `label_${i}`,
@@ -193,10 +191,8 @@ export async function scoreTasksAcrossLabels(
     ])
   );
 
-  const scoresByTaskId: Record<string, number[]> = {};
   let done = 0;
   let cursor = 0;
-
   const worker = async () => {
     while (cursor < tasks.length) {
       const task = tasks[cursor++];
@@ -207,11 +203,8 @@ export async function scoreTasksAcrossLabels(
         signal
       );
       const scores = labels.map((_, li) => res.answers?.[`label_${li}`]?.noul ?? 0);
-      scoresByTaskId[task.id] = scores;
       onScore(task.id, scores, ++done, tasks.length);
     }
   };
-
   await Promise.all(Array.from({ length: Math.min(6, tasks.length) }, worker));
-  return scoresByTaskId;
 }

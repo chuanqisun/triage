@@ -1,0 +1,612 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Triage Soundboard</title>
+  </head>
+  <body>
+    <h1>Triage Soundboard</h1>
+    <p>Pure Web Audio API synthesis (zero audio files). Click any button to audition.</p>
+
+    <fieldset>
+      <legend>Global Controls</legend>
+      <p>
+        <label>
+          Master Volume:
+          <input id="volSlider" type="range" min="0" max="1" step="0.01" value="0.55" />
+          <span id="volVal">0.55</span>
+        </label>
+      </p>
+      <p>
+        <label>
+          Sort Burst Size:
+          <select id="burstCount">
+            <option value="12">12 items</option>
+            <option value="30" selected>30 items</option>
+            <option value="65">65 items</option>
+          </select>
+        </label>
+        <label>
+          Sort Pitch Curve:
+          <select id="pitchMode">
+            <option value="jitter" selected>Flat + organic micro-jitter</option>
+            <option value="rise">Gentle pitch rise (0% → 100%)</option>
+            <option value="pentatonic">Soft pentatonic cycle</option>
+          </select>
+        </label>
+        <label>
+          <input id="playSortFinish" type="checkbox" checked />
+          Play soft resolve note when burst finishes
+        </label>
+        <button id="stopBurstBtn" type="button" disabled>Stop Burst</button>
+      </p>
+      <p id="status">Ready.</p>
+    </fieldset>
+
+    <h2>1. Sort Tick (one subtle tick per item sorted)</h2>
+    <p>
+      Designed for rapid 6-worker async bursts (25–90ms spacing) without ear fatigue. Each option has
+      a single-tick audition and a realistic staggered burst simulation.
+    </p>
+    <div id="sortList"></div>
+
+    <h2>2. Mark as Done (confirmation chime)</h2>
+    <p>
+      Harmonic resolution with instrument-like overtone decay. Click repeatedly to test rapid check-offs.
+    </p>
+    <div id="doneList"></div>
+
+    <h2>3. Companion Micro-Sounds (Sub-step &amp; Reopen)</h2>
+    <p>Lighter feedback for checklist sub-items and soft descending feedback when unchecking.</p>
+    <div id="companionList"></div>
+
+    <h2>4. Combo Playground (Test Your Pair Together)</h2>
+    <fieldset>
+      <legend>Audition Selected Pair</legend>
+      <p>
+        <label>
+          Sort Sound:
+          <select id="comboSort"></select>
+        </label>
+        <label>
+          Done Sound:
+          <select id="comboDone"></select>
+        </label>
+        <button id="comboRunSort" type="button">Simulate Sort</button>
+      </p>
+      <p>Try checking/unchecking items:</p>
+      <ul id="comboTasks">
+        <li>
+          <label><input type="checkbox" data-kind="task" /> Review thesis outline</label>
+          <ul>
+            <li><label><input type="checkbox" data-kind="step" /> Draft section 1</label></li>
+            <li><label><input type="checkbox" data-kind="step" /> Email advisor</label></li>
+          </ul>
+        </li>
+        <li><label><input type="checkbox" data-kind="task" /> Fix OAuth refresh edge case</label></li>
+        <li><label><input type="checkbox" data-kind="task" /> Buy coffee beans</label></li>
+      </ul>
+    </fieldset>
+
+    <script>
+      // --- Shared Web Audio Engine (zero external assets, anti-clip master bus) ---
+
+      let ctx = null;
+      let masterGain = null;
+      let noiseBuffer = null;
+      let burstTimers = [];
+
+      const volSlider = document.getElementById("volSlider");
+      const volVal = document.getElementById("volVal");
+      const burstCountSel = document.getElementById("burstCount");
+      const pitchModeSel = document.getElementById("pitchMode");
+      const playSortFinishChk = document.getElementById("playSortFinish");
+      const stopBurstBtn = document.getElementById("stopBurstBtn");
+      const statusEl = document.getElementById("status");
+
+      function ensureAudio() {
+        if (!ctx) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          ctx = new AudioCtx();
+          const comp = ctx.createDynamicsCompressor();
+          comp.threshold.value = -12;
+          comp.knee.value = 18;
+          comp.ratio.value = 6;
+          comp.attack.value = 0.002;
+          comp.release.value = 0.08;
+
+          masterGain = ctx.createGain();
+          masterGain.gain.value = Number(volSlider.value);
+
+          masterGain.connect(comp);
+          comp.connect(ctx.destination);
+
+          // Pre-bake 0.5s of white noise for crisp zero-allocation transients
+          const len = Math.floor(ctx.sampleRate * 0.5);
+          noiseBuffer = ctx.createBuffer(1, len, ctx.sampleRate);
+          const ch = noiseBuffer.getChannelData(0);
+          for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+        }
+        if (ctx.state === "suspended") ctx.resume();
+        return ctx;
+      }
+
+      volSlider.addEventListener("input", () => {
+        const v = Number(volSlider.value);
+        volVal.textContent = v.toFixed(2);
+        if (masterGain && ctx) {
+          masterGain.gain.setTargetAtTime(v, ctx.currentTime, 0.015);
+        }
+      });
+
+      // Helper: smooth pop-free envelope on a GainNode
+      function env(gainParam, t, peak, attack, decay) {
+        gainParam.setValueAtTime(0.0001, t);
+        gainParam.linearRampToValueAtTime(peak, t + attack);
+        gainParam.exponentialRampToValueAtTime(0.0001, t + attack + decay);
+      }
+
+      // Helper: filtered noise burst for physical tactile transients
+      function playNoise(t, { filterType = "bandpass", freq = 2400, freqEnd = null, q = 3, peak = 0.2, attack = 0.001, decay = 0.014 }) {
+        const src = ctx.createBufferSource();
+        src.buffer = noiseBuffer;
+        const filt = ctx.createBiquadFilter();
+        filt.type = filterType;
+        filt.frequency.setValueAtTime(freq, t);
+        if (freqEnd) filt.frequency.exponentialRampToValueAtTime(freqEnd, t + attack + decay);
+        filt.Q.value = q;
+
+        const g = ctx.createGain();
+        env(g.gain, t, peak, attack, decay);
+
+        src.connect(filt);
+        filt.connect(g);
+        g.connect(masterGain);
+
+        const offset = Math.random() * 0.35;
+        src.start(t, offset, attack + decay + 0.02);
+      }
+
+      // Helper: oscillator with optional pitch ramp
+      function playTone(t, { type = "sine", freq = 880, freqEnd = null, rampDur = null, peak = 0.25, attack = 0.002, decay = 0.15, detune = 0 }) {
+        const osc = ctx.createOscillator();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, t);
+        if (freqEnd) {
+          osc.frequency.exponentialRampToValueAtTime(freqEnd, t + (rampDur ?? attack + decay));
+        }
+        if (detune) osc.detune.setValueAtTime(detune, t);
+
+        const g = ctx.createGain();
+        env(g.gain, t, peak, attack, decay);
+
+        osc.connect(g);
+        g.connect(masterGain);
+
+        osc.start(t);
+        osc.stop(t + attack + decay + 0.03);
+      }
+
+      // Pitch multiplier for Sort ticks based on selected curve & progress [0..1]
+      const PENTATONIC_RATIOS = [1, 9 / 8, 5 / 4, 3 / 2, 5 / 3, 2];
+      function pitchFactor(progress, index) {
+        const mode = pitchModeSel.value;
+        const jitter = 1 + (Math.random() - 0.5) * 0.035;
+        if (mode === "rise") {
+          // Gentle rise of a major third (1.0 -> 1.26) across the full sort
+          return (1 + progress * 0.26) * jitter;
+        }
+        if (mode === "pentatonic") {
+          return PENTATONIC_RATIOS[index % PENTATONIC_RATIOS.length] * (1 + (Math.random() - 0.5) * 0.01);
+        }
+        return jitter;
+      }
+
+      // --- 1. SORT TICK DEFINITIONS ---
+
+      const SORT_SOUNDS = [
+        {
+          id: "detent",
+          name: "A1. Mechanical Detent (Watch Crown / Scroll Wheel)",
+          notes: "Dry bandpass click + rapid micro pitch-drop transient. Ultra-crisp at high cadence, zero tonal clutter.",
+          play(t, progress = 0.5, index = 0) {
+            const p = pitchFactor(progress, index);
+            playNoise(t, { filterType: "bandpass", freq: 3100 * p, q: 4.5, peak: 0.22, attack: 0.0008, decay: 0.01 });
+            playTone(t, { type: "triangle", freq: 1450 * p, freqEnd: 460 * p, rampDur: 0.008, peak: 0.14, attack: 0.0008, decay: 0.012 });
+          },
+        },
+        {
+          id: "marimba",
+          name: "A2. Wooden Marimba Tap (Warm & Organic)",
+          notes: "Short warm sine body + classic 2.75x wood bar overtone + muted mallet knock. Musical and gentle.",
+          play(t, progress = 0.5, index = 0) {
+            const p = pitchFactor(progress, index);
+            const f = 620 * p;
+            playTone(t, { type: "sine", freq: f, peak: 0.2, attack: 0.0015, decay: 0.038 });
+            playTone(t, { type: "sine", freq: f * 2.756, peak: 0.045, attack: 0.001, decay: 0.014 });
+            playNoise(t, { filterType: "bandpass", freq: 1100 * p, q: 2, peak: 0.08, attack: 0.001, decay: 0.007 });
+          },
+        },
+        {
+          id: "card",
+          name: "A3. Paper Card Flick (Foley Triage)",
+          notes: "Filtered noise sweep evoking flipping an index card into a stack. Minimal pitch, very unobtrusive.",
+          play(t, progress = 0.5, index = 0) {
+            const p = pitchFactor(progress, index);
+            playNoise(t, { filterType: "bandpass", freq: 1700 * p, freqEnd: 4400 * p, q: 2.2, peak: 0.24, attack: 0.003, decay: 0.019 });
+            playNoise(t + 0.004, { filterType: "highpass", freq: 4800, q: 1, peak: 0.08, attack: 0.001, decay: 0.01 });
+          },
+        },
+        {
+          id: "droplet",
+          name: "A4. Water Droplet / Micro Pop",
+          notes: "Fast upward sine chirp (liquid bubble physics). Playful, airy, and modern.",
+          play(t, progress = 0.5, index = 0) {
+            const p = pitchFactor(progress, index);
+            playTone(t, { type: "sine", freq: 480 * p, freqEnd: 1180 * p, rampDur: 0.022, peak: 0.18, attack: 0.0015, decay: 0.026 });
+          },
+        },
+        {
+          id: "glass",
+          name: "A5. Glass / Ceramic Tick (Delicate Minimalist)",
+          notes: "Two closely spaced crystal partials with razor-fast decay. Light, clean, precision feel.",
+          play(t, progress = 0.5, index = 0) {
+            const p = pitchFactor(progress, index);
+            playTone(t, { type: "sine", freq: 2150 * p, peak: 0.11, attack: 0.001, decay: 0.024 });
+            playTone(t, { type: "sine", freq: 3240 * p, peak: 0.055, attack: 0.001, decay: 0.016 });
+          },
+        },
+        {
+          id: "thock",
+          name: "A6. Soft Keycap Thock (Low-End Tactile)",
+          notes: "Muted low-mid thump + gentle plastic click. Zero high-frequency harshness on 60+ item sorts.",
+          play(t, progress = 0.5, index = 0) {
+            const p = pitchFactor(progress, index);
+            playTone(t, { type: "sine", freq: 230 * p, freqEnd: 92, rampDur: 0.018, peak: 0.28, attack: 0.001, decay: 0.024 });
+            playNoise(t, { filterType: "bandpass", freq: 1550 * p, q: 2.8, peak: 0.12, attack: 0.001, decay: 0.009 });
+          },
+        },
+      ];
+
+      // Soft optional cadence when a sort burst finishes
+      function playSortComplete(t) {
+        playTone(t, { type: "sine", freq: 523.25, peak: 0.14, attack: 0.006, decay: 0.26 });
+        playTone(t + 0.045, { type: "sine", freq: 783.99, peak: 0.13, attack: 0.006, decay: 0.34 });
+        playTone(t + 0.045, { type: "sine", freq: 1567.98, peak: 0.025, attack: 0.004, decay: 0.12 });
+      }
+
+      // --- 2. MARK AS DONE CHIME DEFINITIONS ---
+
+      function struckBellNote(t, freq, peak, decay) {
+        // Fundamental + gentle faster-decaying overtones + tiny stereo-like detune shimmer
+        playTone(t, { type: "sine", freq, peak, attack: 0.0025, decay });
+        playTone(t, { type: "sine", freq, detune: 3.5, peak: peak * 0.35, attack: 0.004, decay: decay * 0.9 });
+        playTone(t, { type: "sine", freq: freq * 2, peak: peak * 0.14, attack: 0.002, decay: decay * 0.35 });
+        playTone(t, { type: "sine", freq: freq * 3, peak: peak * 0.04, attack: 0.0015, decay: decay * 0.16 });
+        playNoise(t, { filterType: "bandpass", freq: freq * 2.5, q: 3.5, peak: peak * 0.12, attack: 0.001, decay: 0.006 });
+      }
+
+      function kalimbaNote(t, freq, peak, decay) {
+        const osc = ctx.createOscillator();
+        const osc2 = ctx.createOscillator();
+        osc.type = "sine";
+        osc2.type = "triangle";
+        osc.frequency.setValueAtTime(freq, t);
+        osc2.frequency.setValueAtTime(freq * 2, t);
+
+        const filt = ctx.createBiquadFilter();
+        filt.type = "lowpass";
+        filt.frequency.setValueAtTime(3400, t);
+        filt.frequency.exponentialRampToValueAtTime(950, t + decay);
+
+        const g1 = ctx.createGain();
+        const g2 = ctx.createGain();
+        env(g1.gain, t, peak, 0.002, decay);
+        env(g2.gain, t, peak * 0.16, 0.001, decay * 0.22);
+
+        osc.connect(g1);
+        osc2.connect(g2);
+        g1.connect(filt);
+        g2.connect(filt);
+        filt.connect(masterGain);
+
+        osc.start(t);
+        osc2.start(t);
+        osc.stop(t + decay + 0.03);
+        osc2.stop(t + decay * 0.3 + 0.03);
+        playNoise(t, { filterType: "lowpass", freq: 1400, q: 1, peak: peak * 0.18, attack: 0.001, decay: 0.008 });
+      }
+
+      function rhodesNote(t, freq, peak, decay) {
+        // Classic gentle FM electric piano tine (modulator decays quickly for bell attack -> warm sustain)
+        const carrier = ctx.createOscillator();
+        const mod = ctx.createOscillator();
+        const modGain = ctx.createGain();
+        const outGain = ctx.createGain();
+        const filt = ctx.createBiquadFilter();
+
+        carrier.type = "sine";
+        carrier.frequency.setValueAtTime(freq, t);
+        mod.type = "sine";
+        mod.frequency.setValueAtTime(freq * 7, t);
+
+        modGain.gain.setValueAtTime(freq * 0.65, t);
+        modGain.gain.exponentialRampToValueAtTime(0.01, t + 0.045);
+
+        filt.type = "lowpass";
+        filt.frequency.setValueAtTime(2800, t);
+        filt.frequency.exponentialRampToValueAtTime(1100, t + decay);
+
+        env(outGain.gain, t, peak, 0.003, decay);
+
+        mod.connect(modGain);
+        modGain.connect(carrier.frequency);
+        carrier.connect(filt);
+        filt.connect(outGain);
+        outGain.connect(masterGain);
+
+        carrier.start(t);
+        mod.start(t);
+        carrier.stop(t + decay + 0.03);
+        mod.stop(t + 0.08);
+      }
+
+      const DONE_SOUNDS = [
+        {
+          id: "classic-bell",
+          name: "B1. Classic Two-Note Bell (Rising Perfect 5th)",
+          notes: "E5 → B5 struck bell with fast-decaying harmonics. Iconic To-Do confirmation feel — clear and resolved.",
+          play(t) {
+            struckBellNote(t, 659.25, 0.22, 0.26);
+            struckBellNote(t + 0.068, 987.77, 0.24, 0.42);
+          },
+        },
+        {
+          id: "kalimba",
+          name: "B2. Soft Kalimba Pluck (Warm & Cozy)",
+          notes: "G5 → D6 filtered wooden pluck. Intimate, earthy, never sharp on laptop speakers.",
+          play(t) {
+            kalimbaNote(t, 783.99, 0.28, 0.22);
+            kalimbaNote(t + 0.072, 1174.66, 0.26, 0.36);
+          },
+        },
+        {
+          id: "crystal-ping",
+          name: "B3. Single Crystal Ping (Ultra-Minimalist)",
+          notes: "One instantaneous A5 harmonic bell with soft E6 shimmer. Best when rapidly checking off many tasks.",
+          play(t) {
+            struckBellNote(t, 880.0, 0.22, 0.34);
+            playTone(t + 0.008, { type: "sine", freq: 1318.51, peak: 0.09, attack: 0.004, decay: 0.26 });
+          },
+        },
+        {
+          id: "triad-sparkle",
+          name: "B4. Major Triad Micro-Arpeggio (Bright & Joyful)",
+          notes: "C6 → E6 → G6 fast celesta roll (42ms steps). Celebratory yet light and airy.",
+          play(t) {
+            struckBellNote(t, 1046.5, 0.16, 0.22);
+            struckBellNote(t + 0.042, 1318.51, 0.17, 0.28);
+            struckBellNote(t + 0.084, 1567.98, 0.19, 0.42);
+          },
+        },
+        {
+          id: "tactile-lift",
+          name: "B5. Tactile Check-Click + Harmonic Lift (Modern UI)",
+          notes: "Crisp physical checkmark click into a quiet F5 → A5 major third hum. Grounded, Linear-style restraint.",
+          play(t) {
+            playNoise(t, { filterType: "bandpass", freq: 2900, q: 4, peak: 0.2, attack: 0.0008, decay: 0.01 });
+            playTone(t + 0.008, { type: "sine", freq: 698.46, peak: 0.16, attack: 0.003, decay: 0.14 });
+            playTone(t + 0.055, { type: "sine", freq: 880.0, peak: 0.18, attack: 0.003, decay: 0.22 });
+          },
+        },
+        {
+          id: "rhodes-dyad",
+          name: "B6. Warm Rhodes Chord (Mellow FM Tine)",
+          notes: "D5 + F#5 + A5 soft electric piano roll with authentic short FM tine attack. Calming, zero ear fatigue.",
+          play(t) {
+            rhodesNote(t, 587.33, 0.18, 0.38);
+            rhodesNote(t + 0.028, 739.99, 0.16, 0.42);
+            rhodesNote(t + 0.056, 880.0, 0.17, 0.48);
+          },
+        },
+      ];
+
+      // --- 3. COMPANION MICRO-SOUNDS ---
+
+      const COMPANION_SOUNDS = [
+        {
+          id: "step-done",
+          name: "C1. Sub-step Done (Light Single Pop-Chime)",
+          notes: "Lighter & shorter than main task done so sub-steps feel secondary.",
+          play(t) {
+            playTone(t, { type: "sine", freq: 1046.5, peak: 0.16, attack: 0.002, decay: 0.14 });
+            playTone(t, { type: "sine", freq: 2093.0, peak: 0.03, attack: 0.001, decay: 0.05 });
+          },
+        },
+        {
+          id: "reopen",
+          name: "C2. Reopen / Uncheck (Soft Descending)",
+          notes: "Gentle quiet downward step (G5 → D5) that clearly contrasts with completing.",
+          play(t) {
+            playTone(t, { type: "sine", freq: 783.99, peak: 0.12, attack: 0.002, decay: 0.075 });
+            playTone(t + 0.045, { type: "sine", freq: 587.33, peak: 0.11, attack: 0.002, decay: 0.11 });
+          },
+        },
+        {
+          id: "sort-finish",
+          name: "C3. Sort Complete Resolve (Soft Breath)",
+          notes: "Optional gentle C5 → G5 resolve when the final item finishes sorting.",
+          play(t) {
+            playSortComplete(t);
+          },
+        },
+      ];
+
+      // --- BURST SIMULATOR (models 6 concurrent gemini-decision-2 workers) ---
+
+      function stopBurst() {
+        for (const id of burstTimers) clearTimeout(id);
+        burstTimers = [];
+        stopBurstBtn.disabled = true;
+      }
+
+      function simulateSortBurst(sound) {
+        stopBurst();
+        ensureAudio();
+        const total = Number(burstCountSel.value);
+        stopBurstBtn.disabled = false;
+        statusEl.textContent = `Simulating ${total}-item Sort burst with "${sound.name}"...`;
+
+        // Simulate 6 concurrent workers taking ~130–240ms each -> realistic jittered arrivals
+        const workerTime = [0, 0, 0, 0, 0, 0];
+        const arrivalTimes = [];
+        for (let i = 0; i < total; i++) {
+          let w = 0;
+          for (let k = 1; k < workerTime.length; k++) {
+            if (workerTime[k] < workerTime[w]) w = k;
+          }
+          workerTime[w] += 130 + Math.random() * 130;
+          arrivalTimes.push(workerTime[w]);
+        }
+        arrivalTimes.sort((a, b) => a - b);
+
+        // Normalize so first tick starts promptly (~40ms) and enforce >=32ms spacing (anti-flam)
+        const base = arrivalTimes[0] - 40;
+        let lastPlayedMs = -100;
+        const scheduled = arrivalTimes.map((ms) => {
+          const tMs = Math.max(ms - base, lastPlayedMs + 34);
+          lastPlayedMs = tMs;
+          return tMs;
+        });
+
+        scheduled.forEach((delayMs, idx) => {
+          const id = setTimeout(() => {
+            const progress = total > 1 ? idx / (total - 1) : 1;
+            sound.play(ctx.currentTime, progress, idx);
+            statusEl.textContent = `Sorting ${idx + 1}/${total} (${sound.name})`;
+            if (idx === total - 1) {
+              if (playSortFinishChk.checked) {
+                playSortComplete(ctx.currentTime + 0.09);
+              }
+              stopBurstBtn.disabled = true;
+              statusEl.textContent = `Finished ${total}-item burst (${sound.name}).`;
+            }
+          }, delayMs);
+          burstTimers.push(id);
+        });
+      }
+
+      stopBurstBtn.addEventListener("click", () => {
+        stopBurst();
+        statusEl.textContent = "Burst stopped.";
+      });
+
+      // --- RENDER UNSTYLED SOUNDBOARD UI ---
+
+      const sortList = document.getElementById("sortList");
+      const doneList = document.getElementById("doneList");
+      const companionList = document.getElementById("companionList");
+      const comboSortSel = document.getElementById("comboSort");
+      const comboDoneSel = document.getElementById("comboDone");
+
+      for (const s of SORT_SOUNDS) {
+        const p = document.createElement("p");
+        const singleBtn = document.createElement("button");
+        singleBtn.type = "button";
+        singleBtn.textContent = "Tick ×1";
+        singleBtn.addEventListener("click", () => {
+          ensureAudio();
+          s.play(ctx.currentTime, 0.5, Math.floor(Math.random() * 6));
+          statusEl.textContent = `Played single tick: ${s.name}`;
+        });
+
+        const burstBtn = document.createElement("button");
+        burstBtn.type = "button";
+        burstBtn.textContent = "Simulate Sort Burst";
+        burstBtn.addEventListener("click", () => simulateSortBurst(s));
+
+        const strong = document.createElement("strong");
+        strong.textContent = ` ${s.name}`;
+        const br = document.createElement("br");
+        const desc = document.createTextNode(s.notes);
+
+        p.append(singleBtn, " ", burstBtn, strong, br, desc);
+        sortList.appendChild(p);
+
+        const opt = document.createElement("option");
+        opt.value = s.id;
+        opt.textContent = s.name;
+        comboSortSel.appendChild(opt);
+      }
+
+      for (const d of DONE_SOUNDS) {
+        const p = document.createElement("p");
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.textContent = "Play Chime";
+        btn.addEventListener("click", () => {
+          ensureAudio();
+          d.play(ctx.currentTime);
+          statusEl.textContent = `Played chime: ${d.name}`;
+        });
+
+        const strong = document.createElement("strong");
+        strong.textContent = ` ${d.name}`;
+        const br = document.createElement("br");
+        const desc = document.createTextNode(d.notes);
+
+        p.append(btn, strong, br, desc);
+        doneList.appendChild(p);
+
+        const opt = document.createElement("option");
+        opt.value = d.id;
+        opt.textContent = d.name;
+        comboDoneSel.appendChild(opt);
+      }
+
+      for (const c of COMPANION_SOUNDS) {
+        const p = document.createElement("p");
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.textContent = "Play";
+        btn.addEventListener("click", () => {
+          ensureAudio();
+          c.play(ctx.currentTime);
+          statusEl.textContent = `Played: ${c.name}`;
+        });
+
+        const strong = document.createElement("strong");
+        strong.textContent = ` ${c.name}`;
+        const br = document.createElement("br");
+        const desc = document.createTextNode(c.notes);
+
+        p.append(btn, strong, br, desc);
+        companionList.appendChild(p);
+      }
+
+      // Combo playground wiring
+      document.getElementById("comboRunSort").addEventListener("click", () => {
+        const s = SORT_SOUNDS.find((x) => x.id === comboSortSel.value);
+        if (s) simulateSortBurst(s);
+      });
+
+      document.getElementById("comboTasks").addEventListener("change", (e) => {
+        const cb = e.target;
+        if (!(cb instanceof HTMLInputElement)) return;
+        ensureAudio();
+        if (!cb.checked) {
+          COMPANION_SOUNDS.find((x) => x.id === "reopen").play(ctx.currentTime);
+          statusEl.textContent = "Unchecked (Reopen sound)";
+        } else if (cb.dataset.kind === "step") {
+          COMPANION_SOUNDS.find((x) => x.id === "step-done").play(ctx.currentTime);
+          statusEl.textContent = "Checked sub-step (Sub-step Done sound)";
+        } else {
+          const d = DONE_SOUNDS.find((x) => x.id === comboDoneSel.value);
+          if (d) d.play(ctx.currentTime);
+          statusEl.textContent = `Checked task (${d?.name})`;
+        }
+      });
+    </script>
+  </body>
+</html>

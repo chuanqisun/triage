@@ -27,17 +27,25 @@ body {
 
 .header-left,
 .header-right,
-.header-slider {
+.header-slider,
+.task-header,
+.step-item {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.header-left,
+.header-right,
+.header-slider,
+.task-header {
   flex-wrap: wrap;
 }
 
 .header-slider {
+  gap: 6px;
   font-size: 0.85em;
   font-variant-numeric: tabular-nums;
-  gap: 6px;
 }
 
 .app-main {
@@ -66,9 +74,13 @@ body {
   text-decoration: underline;
 }
 
-.task-list {
+.task-list,
+.task-checklist {
   list-style: none;
   padding: 0;
+}
+
+.task-list {
   margin: 0;
 }
 
@@ -85,17 +97,6 @@ body {
 .task-item.is-done > .task-header,
 .step-item.is-done {
   opacity: 0.6;
-}
-
-.task-header,
-.step-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.task-header {
-  flex-wrap: wrap;
 }
 
 .done-circle {
@@ -131,6 +132,22 @@ body {
   border-color: #333;
 }
 
+.task-title,
+.step-title {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.task-title {
+  font-weight: 600;
+}
+
+.task-item.is-done > .task-header .task-title,
+.step-item.is-done .step-title {
+  text-decoration: line-through;
+}
+
 .task-meta {
   display: inline-flex;
   align-items: center;
@@ -145,18 +162,6 @@ body {
   color: #bbb;
 }
 
-.task-title {
-  font-weight: 600;
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.task-item.is-done > .task-header .task-title,
-.step-item.is-done .step-title {
-  text-decoration: line-through;
-}
-
 .task-checklist,
 .task-notes {
   margin: 6px 0 0 28px;
@@ -164,16 +169,9 @@ body {
 }
 
 .task-checklist {
-  list-style: none;
-  padding: 0;
   display: flex;
   flex-direction: column;
   gap: 4px;
-}
-
-.step-title {
-  flex: 1;
-  min-width: 0;
 }
 
 .task-notes {

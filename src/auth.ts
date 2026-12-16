@@ -33,15 +33,15 @@ export async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> 
   return data as T;
 }
 
-const b64url = (bytes: Uint8Array) =>
-  btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const b64url = (b: Uint8Array) =>
+  btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
-const saveTokens = (data: TokenResp, prev?: StoredTokens): StoredTokens => {
+const saveTokens = (d: TokenResp, prev?: StoredTokens): StoredTokens => {
   const tokens: StoredTokens = {
-    accessToken: data.access_token,
-    refreshToken: data.refresh_token ?? prev?.refreshToken ?? null,
-    expiresAt: Date.now() + (data.expires_in ?? 3600) * 1000,
-    scope: data.scope ?? prev?.scope,
+    accessToken: d.access_token,
+    refreshToken: d.refresh_token ?? prev?.refreshToken ?? null,
+    expiresAt: Date.now() + (d.expires_in ?? 3600) * 1000,
+    scope: d.scope ?? prev?.scope,
   };
   localStorage.setItem(TOKEN_KEY, JSON.stringify(tokens));
   return tokens;
@@ -75,7 +75,6 @@ export async function startSignIn() {
     new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)))
   );
   sessionStorage.setItem(PKCE_KEY, JSON.stringify({ verifier, state }));
-
   const params = new URLSearchParams({
     client_id: CLIENT_ID,
     response_type: "code",
@@ -92,8 +91,7 @@ export async function startSignIn() {
 
 export async function handleOAuthCallback(): Promise<StoredTokens | null> {
   const params = new URLSearchParams(window.location.search);
-  const error = params.get("error");
-  const code = params.get("code");
+  const [error, code] = [params.get("error"), params.get("code")];
   if (!error && !code) return null;
 
   window.history.replaceState({}, document.title, window.location.pathname);
@@ -121,10 +119,8 @@ export async function getAccessToken(forceRefresh = false): Promise<string> {
   if (!tokens?.accessToken) throw new Error("Not signed in.");
   if (!forceRefresh && Date.now() < tokens.expiresAt - 60_000) return tokens.accessToken;
   if (!tokens.refreshToken) throw new Error("Session expired. Please sign in again.");
-
-  const updated = saveTokens(
+  return saveTokens(
     await postToken({ grant_type: "refresh_token", refresh_token: tokens.refreshToken }),
     tokens
-  );
-  return updated.accessToken;
+  ).accessToken;
 }

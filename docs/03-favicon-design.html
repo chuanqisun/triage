@@ -1,0 +1,529 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Triage — Favicon Design Exploration</title>
+    <link id="liveFavicon" rel="icon" type="image/svg+xml" href="" />
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        padding: 24px;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        color: #111;
+        background: #fafafa;
+        line-height: 1.45;
+      }
+
+      header {
+        max-width: 1120px;
+        margin: 0 auto 24px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 12px;
+        border-bottom: 1px solid #ddd;
+        padding-bottom: 14px;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 1.35rem;
+      }
+
+      .subtitle {
+        margin: 4px 0 0;
+        color: #555;
+        font-size: 0.9rem;
+      }
+
+      .toolbar {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        font-size: 0.9rem;
+      }
+
+      .grid {
+        max-width: 1120px;
+        margin: 0 auto;
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(330px, 1fr));
+        gap: 18px;
+      }
+
+      .card {
+        background: #fff;
+        border: 1px solid #e0e0e0;
+        border-radius: 10px;
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      .card.active {
+        border-color: #111;
+        box-shadow: 0 0 0 1px #111;
+      }
+
+      .card-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 8px;
+      }
+
+      .card-title {
+        margin: 0;
+        font-size: 1rem;
+        font-weight: 650;
+      }
+
+      .card-tag {
+        font-size: 0.75rem;
+        color: #555;
+        background: #f0f0f0;
+        padding: 2px 7px;
+        border-radius: 999px;
+      }
+
+      .card-desc {
+        margin: -8px 0 0;
+        font-size: 0.85rem;
+        color: #555;
+      }
+
+      .hero-row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+      }
+
+      .swatch {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        padding: 18px 12px;
+        border-radius: 8px;
+        border: 1px solid #e6e6e6;
+      }
+
+      .swatch.light {
+        background: #ffffff;
+        color: #555;
+      }
+
+      .swatch.dark {
+        background: #1e1f22;
+        border-color: #2f3136;
+        color: #aaa;
+      }
+
+      .swatch-label {
+        font-size: 0.72rem;
+        letter-spacing: 0.02em;
+      }
+
+      .sizes-row {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-around;
+        gap: 12px;
+        padding: 10px 8px;
+        background: #f5f5f5;
+        border-radius: 8px;
+      }
+
+      .size-item {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 5px;
+        font-size: 0.72rem;
+        color: #555;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .tabs-preview {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+      }
+
+      .mock-chrome {
+        border-radius: 7px;
+        padding: 6px 6px 0;
+        font-size: 12px;
+      }
+
+      .mock-chrome.light {
+        background: #dee1e6;
+        color: #202124;
+      }
+
+      .mock-chrome.dark {
+        background: #202124;
+        color: #e8eaed;
+      }
+
+      .mock-tab {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 6px 12px 6px 9px;
+        border-radius: 7px 7px 0 0;
+        width: 100%;
+      }
+
+      .mock-chrome.light .mock-tab {
+        background: #ffffff;
+      }
+
+      .mock-chrome.dark .mock-tab {
+        background: #35363a;
+      }
+
+      .mock-tab span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .actions {
+        display: flex;
+        gap: 8px;
+        margin-top: auto;
+      }
+
+      button {
+        font: inherit;
+        font-size: 0.84rem;
+        padding: 6px 10px;
+        border-radius: 6px;
+        border: 1px solid #ccc;
+        background: #fff;
+        color: #111;
+        cursor: pointer;
+      }
+
+      button:hover {
+        background: #f3f3f3;
+        border-color: #999;
+      }
+
+      button.primary {
+        background: #111;
+        color: #fff;
+        border-color: #111;
+      }
+
+      button.primary:hover {
+        background: #2b2b2b;
+      }
+
+      details {
+        font-size: 0.8rem;
+      }
+
+      details summary {
+        cursor: pointer;
+        color: #555;
+      }
+
+      pre {
+        margin: 8px 0 0;
+        padding: 8px;
+        background: #f5f5f5;
+        border-radius: 6px;
+        overflow-x: auto;
+        font-size: 0.74rem;
+        line-height: 1.4;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div>
+        <h1>Triage Favicon Exploration</h1>
+        <p class="subtitle">
+          Monochrome circle + single top strand splitting left &amp; right into downward arrows.
+          Click <strong>Try in Tab</strong> on any design to preview it live in your browser tab.
+        </p>
+      </div>
+      <div class="toolbar">
+        <label>
+          <input id="adaptiveToggle" type="checkbox" checked />
+          Auto-invert on dark browser tabs (GitHub-style <code>prefers-color-scheme</code>)
+        </label>
+      </div>
+    </header>
+
+    <main id="grid" class="grid"></main>
+
+    <script>
+      /**
+       * Each design builds a clean standalone 32x32 SVG.
+       * mode: "light" | "dark" | "adaptive"
+       */
+      const DESIGNS = [
+        {
+          id: "01-smooth-solid",
+          name: "01. Smooth Fork + Solid Arrows",
+          tag: "Recommended",
+          desc: "Bold solid circle with smooth S-curve split and crisp filled downward arrowheads. High contrast at 16px.",
+          render(bg, fg, adaptive) {
+            return wrapSvg(
+              adaptive,
+              bg,
+              fg,
+              `<circle class="bg" cx="16" cy="16" r="15.5"/>
+  <path class="fg-stroke" d="M16 5.75V10.5C16 14.5 10 14 10 18.25V21" fill="none" stroke-width="2.8" stroke-linecap="round"/>
+  <path class="fg-stroke" d="M16 10.5C16 14.5 22 14 22 18.25V21" fill="none" stroke-width="2.8" stroke-linecap="round"/>
+  <path class="fg" d="M5.9 19.75H14.1L10 25.5Z"/>
+  <path class="fg" d="M17.9 19.75H26.1L22 25.5Z"/>`
+            );
+          },
+        },
+        {
+          id: "02-bleed-top",
+          name: "02. Top-Entry Cutout Fork",
+          tag: "GitHub-style cutout",
+          desc: "Single top strand enters directly through the top rim of the circle like a negative-space flow channel.",
+          render(bg, fg, adaptive) {
+            return wrapSvg(
+              adaptive,
+              bg,
+              fg,
+              `<defs><clipPath id="c-bleed"><circle cx="16" cy="16" r="15.5"/></clipPath></defs>
+  <g clip-path="url(#c-bleed)">
+    <circle class="bg" cx="16" cy="16" r="15.5"/>
+    <path class="fg-stroke" d="M16 -1V10.5C16 14.6 9.8 14.1 9.8 18.4V21" fill="none" stroke-width="3" stroke-linecap="round"/>
+    <path class="fg-stroke" d="M16 10.5C16 14.6 22.2 14.1 22.2 18.4V21" fill="none" stroke-width="3" stroke-linecap="round"/>
+    <path class="fg" d="M5.7 19.6H13.9L9.8 25.6Z"/>
+    <path class="fg" d="M18.1 19.6H26.3L22.2 25.6Z"/>
+  </g>`
+            );
+          },
+        },
+        {
+          id: "03-smooth-chevron",
+          name: "03. Smooth Fork + Chevrons",
+          tag: "Linear / Clean",
+          desc: "Uniform stroke weight throughout with rounded chevron arrowheads. Lighter and more geometric inside the circle.",
+          render(bg, fg, adaptive) {
+            return wrapSvg(
+              adaptive,
+              bg,
+              fg,
+              `<circle class="bg" cx="16" cy="16" r="15.5"/>
+  <path class="fg-stroke" d="M16 5.75V10.75C16 14.75 9.5 14.25 9.5 18.5V24M16 10.75C16 14.75 22.5 14.25 22.5 18.5V24M6.3 20.8L9.5 24L12.7 20.8M19.3 20.8L22.5 24L25.7 20.8" fill="none" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>`
+            );
+          },
+        },
+        {
+          id: "04-bus-architectural",
+          name: "04. Architectural Bus Split",
+          tag: "Pixel-snapped 16px",
+          desc: "Crisp horizontal distribution bar with rounded 90° bends snapped to exact 16px integer columns (x=5, 8, 11).",
+          render(bg, fg, adaptive) {
+            return wrapSvg(
+              adaptive,
+              bg,
+              fg,
+              `<circle class="bg" cx="16" cy="16" r="15.5"/>
+  <path class="fg-stroke" d="M16 5.5V13.5M10 21V16.5A3 3 0 0 1 13 13.5H19A3 3 0 0 1 22 16.5V21" fill="none" stroke-width="2.8" stroke-linecap="round"/>
+  <path class="fg" d="M6.2 19.6H13.8L10 25.2Z"/>
+  <path class="fg" d="M18.2 19.6H25.8L22 25.2Z"/>`
+            );
+          },
+        },
+        {
+          id: "05-angular-y",
+          name: "05. Crisp 45° Diagonal Split",
+          tag: "Directional",
+          desc: "Sharp 45° Y-branch turning vertically into downward arrows. Strong downward momentum and clear separation.",
+          render(bg, fg, adaptive) {
+            return wrapSvg(
+              adaptive,
+              bg,
+              fg,
+              `<circle class="bg" cx="16" cy="16" r="15.5"/>
+  <path class="fg-stroke" d="M16 6V11.5L10 17.5V21.5M16 11.5L22 17.5V21.5" fill="none" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path class="fg" d="M6 20H14L10 25.5Z"/>
+  <path class="fg" d="M18 20H26L22 25.5Z"/>`
+            );
+          },
+        },
+        {
+          id: "06-ring-outline",
+          name: "06. Minimal Ring + Dark Fork",
+          tag: "Outlined circle",
+          desc: "White circular badge with a bold monochrome ring and dark fork inside. Pops cleanly on both light and dark tab bars.",
+          render(bg, fg, adaptive) {
+            // Invert bg/fg roles so circle fill is white and stroke/fork is black in light mode
+            return wrapSvg(
+              adaptive,
+              fg,
+              bg,
+              `<circle class="bg" cx="16" cy="16" r="14.2" stroke="${adaptive ? "" : bg}" stroke-width="2.6"/>
+  <path class="fg-stroke" d="M16 6.5V11C16 14.7 10.2 14.3 10.2 18.2V20.8" fill="none" stroke-width="2.6" stroke-linecap="round"/>
+  <path class="fg-stroke" d="M16 11C16 14.7 21.8 14.3 21.8 18.2V20.8" fill="none" stroke-width="2.6" stroke-linecap="round"/>
+  <path class="fg" d="M6.4 19.6H14L10.2 24.8Z"/>
+  <path class="fg" d="M18 19.6H25.6L21.8 24.8Z"/>`,
+              true
+            );
+          },
+        },
+      ];
+
+      function wrapSvg(adaptive, bgColor, fgColor, inner, ringStyle = false) {
+        if (adaptive) {
+          const lightBg = bgColor;
+          const lightFg = fgColor;
+          const darkBg = fgColor;
+          const darkFg = bgColor;
+          const ringRule = ringStyle
+            ? `.bg{fill:${lightBg};stroke:${lightFg}}`
+            : `.bg{fill:${lightBg}}`;
+          const darkRingRule = ringStyle
+            ? `.bg{fill:${darkBg};stroke:${darkFg}}`
+            : `.bg{fill:${darkBg}}`;
+          return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <style>
+    ${ringRule}.fg{fill:${lightFg}}.fg-stroke{stroke:${lightFg}}
+    @media(prefers-color-scheme:dark){${darkRingRule}.fg{fill:${darkFg}}.fg-stroke{stroke:${darkFg}}}
+  </style>
+  ${inner.replace(/ stroke="[^"]*"/g, "")}
+</svg>`;
+        }
+
+        const ringRule = ringStyle
+          ? `.bg{fill:${bgColor};stroke:${fgColor}}`
+          : `.bg{fill:${bgColor}}`;
+        return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <style>${ringRule}.fg{fill:${fgColor}}.fg-stroke{stroke:${fgColor}}</style>
+  ${inner.replace(/ stroke="[^"]*"/g, "")}
+</svg>`;
+      }
+
+      function svgToDataUrl(svg) {
+        return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+      }
+
+      const grid = document.getElementById("grid");
+      const adaptiveToggle = document.getElementById("adaptiveToggle");
+      const liveFavicon = document.getElementById("liveFavicon");
+      let activeId = DESIGNS[0].id;
+
+      function setLiveFavicon(design) {
+        activeId = design.id;
+        const svg = design.render("#000", "#fff", adaptiveToggle.checked);
+        liveFavicon.href = svgToDataUrl(svg);
+        renderAll();
+      }
+
+      function imgTag(svg, size) {
+        return `<img src="${svgToDataUrl(svg)}" width="${size}" height="${size}" alt="" style="display:block" />`;
+      }
+
+      function renderAll() {
+        const adaptive = adaptiveToggle.checked;
+        grid.innerHTML = "";
+
+        for (const d of DESIGNS) {
+          const lightSvg = d.render("#000", "#fff", false);
+          const darkSvg = adaptive ? d.render("#fff", "#000", false) : lightSvg;
+          const exportSvg = d.render("#000", "#fff", adaptive);
+
+          const card = document.createElement("section");
+          card.className = d.id === activeId ? "card active" : "card";
+
+          card.innerHTML = `
+            <div class="card-head">
+              <h2 class="card-title">${d.name}</h2>
+              <span class="card-tag">${d.tag}</span>
+            </div>
+            <p class="card-desc">${d.desc}</p>
+
+            <div class="hero-row">
+              <div class="swatch light">
+                ${imgTag(lightSvg, 88)}
+                <span class="swatch-label">Light tab</span>
+              </div>
+              <div class="swatch dark">
+                ${imgTag(darkSvg, 88)}
+                <span class="swatch-label">${adaptive ? "Dark tab (auto-inverted)" : "Dark tab (static)"}</span>
+              </div>
+            </div>
+
+            <div class="sizes-row">
+              <div class="size-item">${imgTag(lightSvg, 48)}<span>48px</span></div>
+              <div class="size-item">${imgTag(lightSvg, 32)}<span>32px</span></div>
+              <div class="size-item">${imgTag(lightSvg, 24)}<span>24px</span></div>
+              <div class="size-item">${imgTag(lightSvg, 16)}<span>16px</span></div>
+            </div>
+
+            <div class="tabs-preview">
+              <div class="mock-chrome light">
+                <div class="mock-tab">
+                  ${imgTag(lightSvg, 16)}
+                  <span>Triage</span>
+                </div>
+              </div>
+              <div class="mock-chrome dark">
+                <div class="mock-tab">
+                  ${imgTag(darkSvg, 16)}
+                  <span>Triage</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="actions">
+              <button type="button" class="${d.id === activeId ? "primary" : ""}" data-try>
+                ${d.id === activeId ? "Active in Browser Tab" : "Try in Browser Tab"}
+              </button>
+              <button type="button" data-copy>Copy SVG</button>
+            </div>
+
+            <details>
+              <summary>View SVG source</summary>
+              <pre></pre>
+            </details>
+          `;
+
+          card.querySelector("pre").textContent = exportSvg;
+
+          card.querySelector("[data-try]").addEventListener("click", () => setLiveFavicon(d));
+
+          const copyBtn = card.querySelector("[data-copy]");
+          copyBtn.addEventListener("click", async () => {
+            try {
+              await navigator.clipboard.writeText(exportSvg);
+              copyBtn.textContent = "Copied!";
+              setTimeout(() => (copyBtn.textContent = "Copy SVG"), 1200);
+            } catch {
+              copyBtn.textContent = "Copy failed";
+            }
+          });
+
+          grid.appendChild(card);
+        }
+      }
+
+      adaptiveToggle.addEventListener("change", () => {
+        const current = DESIGNS.find((d) => d.id === activeId) || DESIGNS[0];
+        setLiveFavicon(current);
+      });
+
+      setLiveFavicon(DESIGNS[0]);
+    </script>
+  </body>
+</html>
