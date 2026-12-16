@@ -14,6 +14,7 @@
     "vite": "^8.4.3"
   },
   "dependencies": {
+    "@streamparser/json": "^0.0.26",
     "idb-keyval": "^6.3.0",
     "lit-html": "^3.3.3"
   }

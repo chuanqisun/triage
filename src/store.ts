@@ -25,7 +25,13 @@ interface PersistedWorkspace {
   selectedTab: string;
 }
 
-export type AppEvent = "sort:item" | "sort:done" | "item:done" | "item:open";
+export type AppEvent =
+  | "categorize:item"
+  | "categorize:done"
+  | "sort:item"
+  | "sort:done"
+  | "item:done"
+  | "item:open";
 
 export interface TabData {
   key: string;
@@ -306,14 +312,35 @@ export function reload() {
 export function categorize() {
   const key = state.geminiKey.trim();
   if (!key || !currentList() || !state.tasks.length || state.busy) return;
+  const prevLabels = state.labels;
+  const prevScores = state.scoresByTaskId;
+  const prevTab = state.selectedTab;
+
+  state.labels = [];
+  state.scoresByTaskId = {};
+  state.selectedTab = "all";
+
   void runBusy("categorize", async (signal) => {
-    log(`Categorize: proposing categories with gemini-4-hydrogen for ${state.tasks.length} tasks...`);
-    state.labels = await proposeLabels(state.tasks, key, signal);
-    state.scoresByTaskId = {};
-    state.selectedTab = "all";
-    log(
-      `Categorize: proposed ${state.labels.length} categories (${state.labels.map((l) => l.name).join(", ")}). Click Sort to score items.`
-    );
+    log(`Categorize: streaming categories with gemini-4-hydrogen for ${state.tasks.length} tasks...`);
+    try {
+      await proposeLabels(state.tasks, key, signal, (label) => {
+        state.labels = [...state.labels, label];
+        state.progress = `Categorizing: ${state.labels.length} category(ies) proposed...`;
+        emit("categorize:item");
+        commit();
+      });
+      emit("categorize:done");
+      log(
+        `Categorize: proposed ${state.labels.length} categories (${state.labels.map((l) => l.name).join(", ")}). Click Sort to score items.`
+      );
+    } catch (err) {
+      if (state.labels.length === 0) {
+        state.labels = prevLabels;
+        state.scoresByTaskId = prevScores;
+        state.selectedTab = prevTab;
+      }
+      throw err;
+    }
   });
 }
 

@@ -1,3 +1,4 @@
+import { JSONParser } from "@streamparser/json";
 import { getAccessToken, getStoredTokens, jsonFetch } from "./auth.ts";
 
 const GRAPH_BASE = "https://graph.microsoft.com/v1.0";
@@ -141,7 +142,8 @@ const LABEL_SCHEMA = {
 export async function proposeLabels(
   tasks: TodoTask[],
   apiKey: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  onLabel?: (label: ProposedLabel) => void
 ): Promise<ProposedLabel[]> {
   const prompt =
     "Analyze these to-do tasks and propose 4 to 8 clear, distinct classification labels (with a brief 1-sentence description for each) to organize them into meaningful groups.\n" +
@@ -151,26 +153,82 @@ export async function proposeLabels(
     "- Keep each label name to 1–2 words.\n\nTasks:\n" +
     tasks.map((t, i) => `${i + 1}. ${formatTask(t)}`).join("\n\n");
 
-  const data = await geminiPost<{
-    candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
-  }>(
-    "models/gemini-4-hydrogen:generateContent",
-    apiKey,
+  const res = await fetch(
+    `${GEMINI_BASE}/models/gemini-4-hydrogen:streamGenerateContent?alt=sse`,
     {
-      contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: {
-        thinkingConfig: { thinkingLevel: "low" },
-        responseMimeType: "application/json",
-        responseSchema: LABEL_SCHEMA,
-      },
-    },
-    signal
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: {
+          thinkingConfig: { thinkingLevel: "low" },
+          responseMimeType: "application/json",
+          responseSchema: LABEL_SCHEMA,
+        },
+      }),
+      signal,
+    }
   );
 
-  const text = data.candidates?.[0]?.content?.parts?.find((p) => !p.thought && p.text)?.text;
-  if (!text) throw new Error("Hydrogen returned no label proposal.");
-  const { labels } = JSON.parse(text) as { labels: ProposedLabel[] };
-  if (!labels?.length) throw new Error("Hydrogen returned an empty label list.");
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`;
+    try {
+      const data = (await res.json()) as { error?: { message?: string } };
+      if (data.error?.message) msg = data.error.message;
+    } catch {
+      // Fall back to HTTP status
+    }
+    throw new Error(msg);
+  }
+  if (!res.body) throw new Error("Streaming response body unavailable.");
+
+  const labels: ProposedLabel[] = [];
+  const parser = new JSONParser({ paths: ["$.labels.*"], keepStack: false });
+  parser.onValue = ({ value }) => {
+    if (
+      value &&
+      typeof value === "object" &&
+      "name" in value &&
+      "description" in value &&
+      typeof value.name === "string" &&
+      typeof value.description === "string"
+    ) {
+      const label: ProposedLabel = { name: value.name, description: value.description };
+      labels.push(label);
+      onLabel?.(label);
+    }
+  };
+
+  const handleSseLine = (line: string) => {
+    if (!line.startsWith("data:")) return;
+    const payload = line.slice(5).trim();
+    if (!payload) return;
+    const chunk = JSON.parse(payload) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
+    };
+    const parts = chunk.candidates?.[0]?.content?.parts ?? [];
+    for (const p of parts) {
+      if (!p.thought && p.text && !parser.isEnded) parser.write(p.text);
+    }
+  };
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    const lines = buf.split(/\r?\n/);
+    buf = lines.pop() ?? "";
+    for (const line of lines) handleSseLine(line);
+  }
+  buf += decoder.decode();
+  for (const line of buf.split(/\r?\n/)) handleSseLine(line);
+  if (!parser.isEnded) parser.end();
+
+  if (!labels.length) throw new Error("Hydrogen returned an empty label list.");
   return labels;
 }
 

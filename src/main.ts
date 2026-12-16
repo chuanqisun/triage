@@ -128,6 +128,8 @@ function paint() {
 }
 
 const EVENT_TO_SFX: Record<AppEvent, SoundCue> = {
+  "categorize:item": "sortTick",
+  "categorize:done": "sortComplete",
   "sort:item": "sortTick",
   "sort:done": "sortComplete",
   "item:done": "done",
