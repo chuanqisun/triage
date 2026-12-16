@@ -159,6 +159,7 @@ function createVoiceGroup(audioCtx: AudioContext, group: Voice["group"], duratio
       decay: number;
       detune?: number;
       reverbSend?: number;
+      lowpass?: number;
     }
   ) => {
     const osc = new OscillatorNode(audioCtx, {
@@ -172,7 +173,14 @@ function createVoiceGroup(audioCtx: AudioContext, group: Voice["group"], duratio
     }
     const g = new GainNode(audioCtx);
     applyEnvelope(g.gain, t, o.peak, o.attack, o.decay);
-    osc.connect(g);
+    if (o.lowpass !== undefined) {
+      const filt = new BiquadFilterNode(audioCtx, { type: "lowpass", frequency: o.lowpass });
+      filt.frequency.setValueAtTime(o.lowpass, t);
+      filt.frequency.exponentialRampToValueAtTime(Math.max(360, o.lowpass * 0.38), t + o.attack + o.decay);
+      osc.connect(filt).connect(g);
+    } else {
+      osc.connect(g);
+    }
     route(g, o.reverbSend);
     osc.start(t);
     osc.stop(t + o.attack + o.decay + 0.04);
@@ -216,6 +224,21 @@ function createVoiceGroup(audioCtx: AudioContext, group: Voice["group"], duratio
     sources.push(carrier, mod);
   };
 
+  const felt = (t: number, freq: number, peak: number, decay: number, reverbSend: number) => {
+    tone(t, { freq, peak: peak * 0.85, attack: 0.006, decay, reverbSend });
+    tone(t, { type: "triangle", freq, peak: peak * 0.3, attack: 0.004, decay: decay * 0.52, lowpass: freq * 3.2, reverbSend: reverbSend * 0.8 });
+    tone(t, { freq: freq * 2, peak: peak * 0.15, attack: 0.004, decay: decay * 0.38, reverbSend: reverbSend * 0.65 });
+    noise(t, { filterType: "lowpass", freq: 780, q: 0.7, peak: peak * 0.11, attack: 0.001, decay: 0.01 });
+  };
+
+  const bass = (t: number, freq: number, peak: number, decay: number, reverbSend: number) => {
+    tone(t, { freq, peak: peak * 0.9, attack: 0.007, decay, reverbSend: reverbSend * 0.35 });
+    tone(t, { freq: freq * 2, peak: peak * 0.42, attack: 0.005, decay: decay * 0.72, reverbSend });
+    tone(t, { freq: freq * 3, peak: peak * 0.14, attack: 0.004, decay: decay * 0.42, reverbSend: reverbSend * 0.8 });
+    tone(t, { freq: freq * 1.65, freqEnd: freq, rampDur: 0.022, peak: peak * 0.22, attack: 0.002, decay: 0.048 });
+    noise(t, { filterType: "lowpass", freq: 420, q: 0.7, peak: peak * 0.12, attack: 0.001, decay: 0.016 });
+  };
+
   const shimmerBell = (t: number, freq: number, peak: number, decay: number, reverbSend: number) => {
     for (const [mult, detune, peakMul, attack, decayMul, revMul] of BELL_PARTIALS) {
       tone(t, { freq: freq * mult, detune, peak: peak * peakMul, attack, decay: decay * decayMul, reverbSend: reverbSend * revMul });
@@ -223,7 +246,7 @@ function createVoiceGroup(audioCtx: AudioContext, group: Voice["group"], duratio
     noise(t, { filterType: "lowpass", freq: Math.min(1600, freq * 3), q: 0.7, peak: peak * 0.1, attack: 0.001, decay: 0.009 });
   };
 
-  return { tone, noise, rhodes, shimmerBell };
+  return { tone, noise, rhodes, felt, bass, shimmerBell };
 }
 
 const CUE_HANDLERS: Record<SoundCue, (audioCtx: AudioContext) => void> = {
@@ -261,6 +284,23 @@ const CUE_HANDLERS: Record<SoundCue, (audioCtx: AudioContext) => void> = {
     const v = createVoiceGroup(audioCtx, "chime", 0.3);
     v.tone(now, { freq: 261.63, peak: 0.13, attack: 0.004, decay: 0.09, reverbSend: 0.08 });
     v.tone(now + 0.06, { freq: 196.0, peak: 0.12, attack: 0.004, decay: 0.15, reverbSend: 0.12 });
+  },
+  clean(audioCtx) {
+    const now = audioCtx.currentTime;
+    const G2 = 98.0;
+    const G3 = 196.0;
+    const gap = 0.13;
+    const r = 0.6;
+    const v = createVoiceGroup(audioCtx, "chime", gap + 1.6);
+    v.bass(now, G2 * (4 / 3), 0.2, gap + 0.14, r * 0.18);
+    v.rhodes(now, G3 * (4 / 3), 0.16, gap + 0.12, r * 0.18);
+    v.rhodes(now, G3 * (5 / 3), 0.13, gap + 0.12, r * 0.18);
+    const t2 = now + gap;
+    v.bass(t2, G2, 0.3, 1.38, r * 0.36);
+    v.felt(t2, G3, 0.18, 1.18, r * 0.65);
+    v.rhodes(t2, G3 * (5 / 4), 0.13, 1.12, r * 0.85);
+    v.rhodes(t2, G3 * (3 / 2), 0.14, 1.18, r * 0.95);
+    v.shimmerBell(t2 + 0.008, G3 * 2, 0.19, 1.38, r * 1.35);
   },
 };
 

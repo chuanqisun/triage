@@ -4,6 +4,7 @@ import type { TodoTask } from "./api.ts";
 import { playSfx, unlockSfx } from "./sfx.ts";
 import {
   categorize,
+  cleanDone,
   currentList,
   getTabs,
   init,
@@ -89,6 +90,7 @@ const appTemplate = () => {
   const activeTab = tabs.find((t) => t.key === ws.selectedTab) ?? tabs.at(-1);
   const canCategorize = state.signedIn && !state.busy && ws.tasks.length > 0 && Boolean(state.geminiKey.trim());
   const canSort = canCategorize && ws.labels.length > 0;
+  const canClean = state.signedIn && !state.busy && ws.tasks.some((t) => t.status === "completed");
 
   return html`<header class="app-header">
 <div class="header-left">
@@ -97,6 +99,7 @@ const appTemplate = () => {
 <button type="button" ?disabled=${!canCategorize} @click=${categorize}>Categorize</button>
 <button type="button" ?disabled=${!canSort} @click=${sort}>Sort</button>
 <label class="header-slider">Cutoff <input type="range" min="0" max="1" step="0.01" .value=${String(ws.cutoff)} @input=${(e: Event) => setCutoff(Number((e.target as HTMLInputElement).value))} /> <span>${ws.cutoff.toFixed(2)}</span></label>
+<button type="button" title="Clear done items" ?disabled=${!canClean} @click=${cleanDone}>Clean</button>
 </div>
 <div class="header-right">
 <button type="button" ?disabled=${!state.signedIn} @click=${reload}>Reload</button>

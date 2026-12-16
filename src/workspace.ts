@@ -58,6 +58,18 @@ export function mergeTasks(cached: TodoTask[], fresh: TodoTask[]): TodoTask[] {
   return [...fresh.filter((t) => !seen.has(t.id)), ...kept];
 }
 
+export function clearDoneTasks(ws: Workspace): number {
+  const prevLen = ws.tasks.length;
+  ws.tasks = ws.tasks.filter((t) => t.status !== "completed");
+  const removed = prevLen - ws.tasks.length;
+  if (!removed) return 0;
+  const keptIds = new Set(ws.tasks.map((t) => t.id));
+  for (const id of Object.keys(ws.scoresByTaskId)) {
+    if (!keptIds.has(id)) delete ws.scoresByTaskId[id];
+  }
+  return removed;
+}
+
 export function deriveTabs(ws: Workspace, isBusy: boolean): TabData[] {
   const { labels, tasks, scoresByTaskId, cutoff } = ws;
   const tabs: TabData[] = [];

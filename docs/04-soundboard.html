@@ -3,16 +3,19 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Triage Soundboard (v3 — Music Theory Resolutions)</title>
+    <title>Triage Soundboard (v4 — Clean / Clear Done Exploration)</title>
   </head>
   <body>
-    <h1>Triage Soundboard — v3 (Suspense → Resolution)</h1>
+    <h1>Triage Soundboard — v4 (Clean / Clear Done Items)</h1>
     <p>
-      Key music-theory insight: earlier chimes moved <code>1 → 5</code> (like <code>C → G</code>),
-      which is a <strong>half cadence</strong> — harmonically it <em>opens a question</em> rather
-      than resolving tension. Below are 6 genuine <strong>tension → resolution</strong> designs in a
-      deep, warm register using <strong>Just Intonation</strong> (zero beating), voice-leading
-      semitone pulls, and damped stereo reverb bloom on the resolution.
+      The live Done toggle uses <strong>R6 (Plagal "Put to Rest" in G: C4+E4 → G3+D4+B4)</strong> — a
+      gentle, mid-register imperfect cadence (top voice on <code>3̂ = B4</code>) that says "one item done,
+      keep going." Below are 6 <strong>Clean</strong> candidates tuned in the same
+      <strong>Just-Intonation G Major</strong> space, engineered for noticeably greater
+      <strong>weight</strong> (dropping a full octave to <code>G2 = 98 Hz</code> with warm harmonics and
+      tactile low-end mass — kept tight and un-muddy by the 155 Hz reverb high-pass) and
+      <strong>finality</strong> (locking outer voices onto Tonic <code>1̂</code> / authentic resolution /
+      clean-slate sweeps).
     </p>
 
     <fieldset>
@@ -46,14 +49,46 @@
       <p id="status">Ready.</p>
     </fieldset>
 
-    <h2>1. Mark as Done — Suspense → Resolution Designs (R1–R6)</h2>
+    <h2>1. Clean / Clear Done Items — Weight &amp; Finality Designs (C1–C6)</h2>
+    <p>
+      Reference for A/B comparison:
+      <button id="refDoneBtn" type="button">Play Live Done (R6)</button>
+      <button id="refReopenBtn" type="button">Play Live Reopen</button>
+      — Tap <strong>Live Done (R6)</strong> a couple of times, then audition each <strong>Clean</strong>
+      option below to feel the step up in weight and closure.
+    </p>
+    <div id="cleanList"></div>
+
+    <h2>2. Live Combo Playground (Sort → Toggle Done → Clean)</h2>
+    <fieldset>
+      <legend>Audition the Full Triage Loop Together</legend>
+      <p>
+        <label>
+          Done Sound:
+          <select id="comboDone"></select>
+        </label>
+        &nbsp;
+        <label>
+          Clean Sound:
+          <select id="comboClean"></select>
+        </label>
+      </p>
+      <p>
+        <button id="comboRunSort" type="button">Run A1 Sort Burst</button>
+        <button id="comboCleanBtn" type="button" disabled>Clean</button>
+        <button id="comboResetBtn" type="button">Reset Tasks</button>
+      </p>
+      <ul id="comboTasks"></ul>
+    </fieldset>
+
+    <h2>3. Mark as Done — Suspense → Resolution Designs (R1–R6, Locked Winner: R6)</h2>
     <p>
       Beat 1 is dry and slightly unstable (creating gentle expectation); Beat 2 lands on the
       Just-Intonation Tonic with lush stereo hall bloom. Shared by main tasks and sub-items.
     </p>
     <div id="doneList"></div>
 
-    <h2>2. Sort (Locked Winner: A1. Mechanical Detent + Resolve Chime)</h2>
+    <h2>4. Sort (Locked Winner: A1. Mechanical Detent + Resolve Chime)</h2>
     <p>
       <button id="a1SingleBtn" type="button">A1 Tick ×1</button>
       <button id="a1BurstBtn" type="button">Simulate Sort Burst</button>
@@ -79,34 +114,11 @@
       </label>
     </p>
 
-    <h2>3. Reopen / Uncheck</h2>
+    <h2>5. Reopen / Uncheck</h2>
     <p>
       <button id="reopenBtn" type="button">Play Reopen (I → V Half-Cadence Question)</button>
       — Quietly steps back into an open unresolved interval (the musical inverse of Done).
     </p>
-
-    <h2>4. Live Combo Playground (A1 Sort + Selected Resolution)</h2>
-    <fieldset>
-      <legend>Audition Together (Main Tasks &amp; Sub-Items Share Done Sound)</legend>
-      <p>
-        <label>
-          Done Resolution:
-          <select id="comboDone"></select>
-        </label>
-        <button id="comboRunSort" type="button">Run A1 Sort Burst</button>
-      </p>
-      <ul id="comboTasks">
-        <li>
-          <label><input type="checkbox" /> Review thesis outline</label>
-          <ul>
-            <li><label><input type="checkbox" /> Draft section 1 (shares Done sound)</label></li>
-            <li><label><input type="checkbox" /> Email advisor (shares Done sound)</label></li>
-          </ul>
-        </li>
-        <li><label><input type="checkbox" /> Fix OAuth refresh edge case</label></li>
-        <li><label><input type="checkbox" /> Buy coffee beans</label></li>
-      </ul>
-    </fieldset>
 
     <script>
       // --- Shared Web Audio Engine (Dry Bus + Clean Warm Damped Stereo Reverb Bus) ---
@@ -198,7 +210,7 @@
           masterGain.connect(comp);
           comp.connect(ctx.destination);
 
-          const len = Math.floor(ctx.sampleRate * 0.5);
+          const len = Math.floor(ctx.sampleRate * 1.0);
           noiseBuffer = ctx.createBuffer(1, len, ctx.sampleRate);
           const ch = noiseBuffer.getChannelData(0);
           for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
@@ -256,7 +268,40 @@
         src.connect(filt);
         filt.connect(g);
         route(g, reverbSend);
-        src.start(t, Math.random() * 0.35, attack + decay + 0.02);
+        const dur = attack + decay + 0.02;
+        const maxOffset = Math.max(0, noiseBuffer.duration - dur - 0.02);
+        src.start(t, Math.random() * maxOffset, dur);
+      }
+
+      function playSweep(t, { freqStart = 520, freqMid = 1450, freqEnd = 340, q = 1.6, peak = 0.22, attack = 0.055, decay = 0.095, reverbSend = 0.14 }) {
+        const src = ctx.createBufferSource();
+        src.buffer = noiseBuffer;
+        const bp = ctx.createBiquadFilter();
+        bp.type = "bandpass";
+        bp.Q.value = q;
+        bp.frequency.setValueAtTime(freqStart, t);
+        bp.frequency.exponentialRampToValueAtTime(freqMid, t + attack);
+        bp.frequency.exponentialRampToValueAtTime(freqEnd, t + attack + decay);
+
+        const lp = ctx.createBiquadFilter();
+        lp.type = "lowpass";
+        lp.frequency.setValueAtTime(1900, t);
+
+        const g = ctx.createGain();
+        env(g.gain, t, peak, attack, decay);
+        src.connect(bp);
+        bp.connect(lp);
+        lp.connect(g);
+        route(g, reverbSend);
+        const dur = attack + decay + 0.03;
+        const maxOffset = Math.max(0, noiseBuffer.duration - dur - 0.02);
+        src.start(t, Math.random() * maxOffset, dur);
+      }
+
+      function softLatch(t, { freqStart = 145, freqEnd = 52, peak = 0.26, decay = 0.068 }) {
+        // Weighted low-end body thump + muffled walnut detent (zero sharp click)
+        playTone(t, { type: "sine", freq: freqStart, freqEnd, rampDur: 0.036, peak, attack: 0.002, decay, reverbSend: 0.05 });
+        playNoise(t, { filterType: "bandpass", freq: 520, q: 2.2, peak: peak * 0.55, attack: 0.001, decay: 0.016, reverbSend: 0.04 });
       }
 
       function playTone(t, { type = "sine", freq = 220, freqEnd = null, rampDur = null, peak = 0.24, attack = 0.005, decay = 0.3, detune = 0, reverbSend = 0, lowpass = null }) {
@@ -305,6 +350,16 @@
         playNoise(t, { filterType: "lowpass", freq: 780, q: 0.7, peak: peak * 0.11, attack: 0.001, decay: 0.01 });
       }
 
+      // Deep concert-grand / felt bass voice: translates weight cleanly on both headphones & laptop speakers
+      function warmBass(t, hz, { peak = 0.28, decay = 1.25, reverbSend = 0.32, attack = 0.007 }) {
+        const f = shiftFreq(hz);
+        playTone(t, { type: "sine", freq: f, peak: peak * 0.9, attack, decay, reverbSend: reverbSend * 0.35 });
+        playTone(t, { type: "sine", freq: f * 2, peak: peak * 0.42, attack: 0.005, decay: decay * 0.72, reverbSend });
+        playTone(t, { type: "sine", freq: f * 3, peak: peak * 0.14, attack: 0.004, decay: decay * 0.42, reverbSend: reverbSend * 0.8 });
+        playTone(t, { type: "sine", freq: f * 1.65, freqEnd: f, rampDur: 0.022, peak: peak * 0.22, attack: 0.002, decay: 0.048, reverbSend: 0 });
+        playNoise(t, { filterType: "lowpass", freq: 420, q: 0.7, peak: peak * 0.12, attack: 0.001, decay: 0.016 });
+      }
+
       function warmRhodes(t, hz, { peak = 0.22, decay = 0.6, reverbSend = 0.18 }) {
         const f = shiftFreq(hz);
         const carrier = ctx.createOscillator();
@@ -339,7 +394,157 @@
         mod.stop(t + 0.1);
       }
 
-      // --- 1. MUSIC-THEORY SUSPENSE → RESOLUTION CHIMES (Just Intonation!) ---
+      // --- 1. CLEAN / CLEAR DONE ITEMS — WEIGHT & FINALITY DESIGNS (C1–C6, Just Intonation in G) ---
+      // Tonic G2 = 98.00 Hz (deep bass anchor), G3 = 196.00 Hz (matches live R6 Done!)
+
+      const CLEAN_SOUNDS = [
+        {
+          id: "c1-grand-plagal-seal",
+          name: "C1. Grand Plagal Seal — R6's Deep Big Sibling (C3+C4+E4 → G2+G3+B3+D4+G4) [Live Winner]",
+          notes: "Theory: Same peaceful IV → I family as Done (R6), but drops a full octave to G2 (98 Hz) bass and seals the soprano on Tonic G4 (1̂ instead of 3̂). Turns a gentle comma into a heavy, restful full stop.",
+          play(t) {
+            const g = gapSec() * 1.25;
+            const r = resReverb();
+            const G2 = 98.0;
+            const G3 = 196.0;
+            // Beat 1 — Weighted Subdominant IV (C3 + C4 + E4)
+            warmBass(t, G2 * (4 / 3), { peak: 0.2, decay: g + 0.14, reverbSend: r * 0.18 });
+            warmRhodes(t, G3 * (4 / 3), { peak: 0.16, decay: g + 0.12, reverbSend: r * 0.18 });
+            warmRhodes(t, G3 * (5 / 3), { peak: 0.13, decay: g + 0.12, reverbSend: r * 0.18 });
+            // Beat 2 — Deep Perfect Plagal Tonic I (G2 bass + full G-major + G4 tonic crown)
+            const t2 = t + g;
+            warmBass(t2, G2, { peak: 0.3, decay: 1.38, reverbSend: r * 0.36 });
+            warmFelt(t2, G3, { peak: 0.18, decay: 1.18, reverbSend: r * 0.65 });
+            warmRhodes(t2, G3 * (5 / 4), { peak: 0.13, decay: 1.12, reverbSend: r * 0.85 });
+            warmRhodes(t2, G3 * (3 / 2), { peak: 0.14, decay: 1.18, reverbSend: r * 0.95 });
+            warmBell(t2 + 0.008, G3 * 2, { peak: 0.19, decay: 1.38, reverbSend: r * 1.35, shimmer: true });
+          },
+        },
+        {
+          id: "c2-perfect-authentic-stop",
+          name: "C2. Perfect Authentic Full Stop — Three-Step Cadence (IV → V → I in G)",
+          notes: "Theory: Classical maximum finality. Rising top line E4 → F#4 (leading tone) → G4 locks by semitone while bass drops D3 → G2 (5̂ → 1̂). Unmistakable 'chapter closed' authority.",
+          play(t) {
+            const step = Math.max(0.095, gapSec() * 1.05);
+            const r = resReverb();
+            const G2 = 98.0;
+            const G3 = 196.0;
+            // Beat 1 — IV (C3 + E4)
+            warmFelt(t, G2 * (4 / 3), { peak: 0.17, decay: step + 0.06, reverbSend: r * 0.12 });
+            warmRhodes(t, G3 * (5 / 3), { peak: 0.15, decay: step + 0.06, reverbSend: r * 0.12 });
+            // Beat 2 — V (D3 + D4 + leading tone F#4 pulling up to G4)
+            const t2 = t + step;
+            warmFelt(t2, G2 * (3 / 2), { peak: 0.21, decay: step + 0.07, reverbSend: r * 0.16 });
+            warmRhodes(t2, G3 * (3 / 2), { peak: 0.15, decay: step + 0.07, reverbSend: r * 0.16 });
+            warmRhodes(t2, G3 * (15 / 8), { peak: 0.14, decay: step + 0.06, reverbSend: r * 0.18 });
+            // Beat 3 — Root-position Tonic I (G2 + G3 + B3 + D4 + G4)
+            const t3 = t + step * 2;
+            warmBass(t3, G2, { peak: 0.3, decay: 1.48, reverbSend: r * 0.38 });
+            warmFelt(t3, G3, { peak: 0.18, decay: 1.22, reverbSend: r * 0.65 });
+            warmRhodes(t3, G3 * (5 / 4), { peak: 0.13, decay: 1.16, reverbSend: r * 0.85 });
+            warmRhodes(t3, G3 * (3 / 2), { peak: 0.13, decay: 1.22, reverbSend: r * 0.95 });
+            warmBell(t3, G3 * 2, { peak: 0.2, decay: 1.48, reverbSend: r * 1.4, shimmer: true });
+          },
+        },
+        {
+          id: "c3-desk-sweep-latch",
+          name: "C3. Desk Sweep & Heavy Latch — Velvet Brush → Grounded Tonic Lock",
+          notes: "Metaphor: Literally 'clearing the desk.' A silky low-passed paper/velvet sweep gathers finished cards off the surface and lands into a weighted wooden-desk latch + deep resonant G-major seal.",
+          play(t) {
+            const sweepDur = Math.max(0.11, gapSec() * 1.35);
+            const r = resReverb();
+            const G2 = 98.0;
+            const G3 = 196.0;
+            // Phase 1 — Soft velvet sweep + subtle anticipatory breath
+            playSweep(t, {
+              freqStart: 520,
+              freqMid: 1450,
+              freqEnd: 340,
+              q: 1.6,
+              peak: 0.24,
+              attack: sweepDur * 0.42,
+              decay: sweepDur * 0.68,
+              reverbSend: r * 0.22,
+            });
+            warmFelt(t + sweepDur * 0.18, G3 * (3 / 2), { peak: 0.08, decay: sweepDur * 0.95, reverbSend: r * 0.16 });
+            // Phase 2 — Weighted latch thump + grounded G-major chord
+            const tLand = t + sweepDur;
+            softLatch(tLand, { freqStart: 150, freqEnd: 54, peak: 0.28, decay: 0.072 });
+            warmBass(tLand, G2, { peak: 0.29, decay: 1.32, reverbSend: r * 0.36 });
+            warmFelt(tLand, G3, { peak: 0.18, decay: 1.12, reverbSend: r * 0.65 });
+            warmRhodes(tLand, G3 * (3 / 2), { peak: 0.15, decay: 1.12, reverbSend: r * 0.9 });
+            warmBell(tLand + 0.008, G3 * 2, { peak: 0.18, decay: 1.32, reverbSend: r * 1.3, shimmer: true });
+            warmBell(tLand + 0.018, G3 * (5 / 2), { peak: 0.1, decay: 1.36, reverbSend: r * 1.4 });
+          },
+        },
+        {
+          id: "c4-sanctuary-bowl",
+          name: "C4. Deep Sanctuary Bowl — Minimalist Bass Gong & Harmonic Bloom",
+          notes: "Minimalist gravitas: No multi-chord jingle — a quiet low D3 grace breath followed by one monumental, wool-mallet bass bowl strike in Just G Major (G2 + G3 + D4 + G4) blooming slowly in the hall.",
+          play(t) {
+            const pre = Math.min(0.085, gapSec() * 0.72);
+            const r = resReverb();
+            const G2 = 98.0;
+            const G3 = 196.0;
+            // Quiet dominant pickup breath (D3)
+            warmFelt(t, G2 * (3 / 2), { peak: 0.13, decay: pre + 0.1, reverbSend: r * 0.14 });
+            // Monumental wool-mallet bass strike
+            const tHit = t + pre;
+            playTone(tHit, { type: "sine", freq: 125, freqEnd: 49, rampDur: 0.042, peak: 0.2, attack: 0.003, decay: 0.08, reverbSend: 0.05 });
+            warmBass(tHit, G2, { peak: 0.32, decay: 1.75, reverbSend: r * 0.42, attack: 0.01 });
+            warmBell(tHit, G3, { peak: 0.19, decay: 1.65, reverbSend: r * 0.82, shimmer: true, attack: 0.009 });
+            warmBell(tHit + 0.01, G3 * (3 / 2), { peak: 0.14, decay: 1.55, reverbSend: r * 1.05, attack: 0.012 });
+            warmBell(tHit + 0.022, G3 * 2, { peak: 0.16, decay: 1.75, reverbSend: r * 1.45, shimmer: true, attack: 0.015 });
+          },
+        },
+        {
+          id: "c5-gathering-cascade",
+          name: "C5. Gathering Cascade & Seal — Swift Stack Sweep (E4→D4→B3 → G2+G3+D4+G4)",
+          notes: "Motion + Closure: Three crisp descending Rhodes notes gather the finished items like stacking index cards (6̂ → 5̂ → 3̂), converging directly into a deep, resonant G2-anchored Tonic seal.",
+          play(t) {
+            const dt = Math.max(0.038, gapSec() * 0.46);
+            const r = resReverb();
+            const G2 = 98.0;
+            const G3 = 196.0;
+            // Swift downward gather (E4 -> D4 -> B3)
+            warmRhodes(t, G3 * (5 / 3), { peak: 0.12, decay: 0.2, reverbSend: r * 0.14 });
+            warmRhodes(t + dt, G3 * (3 / 2), { peak: 0.14, decay: 0.2, reverbSend: r * 0.18 });
+            warmRhodes(t + dt * 2, G3 * (5 / 4), { peak: 0.16, decay: 0.22, reverbSend: r * 0.22 });
+            // Grounded Tonic seal
+            const tLand = t + dt * 3;
+            warmBass(tLand, G2, { peak: 0.3, decay: 1.38, reverbSend: r * 0.36 });
+            warmFelt(tLand, G3, { peak: 0.18, decay: 1.18, reverbSend: r * 0.65 });
+            warmRhodes(tLand, G3 * (3 / 2), { peak: 0.14, decay: 1.16, reverbSend: r * 0.9 });
+            warmBell(tLand + 0.006, G3 * 2, { peak: 0.19, decay: 1.4, reverbSend: r * 1.35, shimmer: true });
+          },
+        },
+        {
+          id: "c6-weighted-stamp-maj9",
+          name: "C6. Weighted Stamp & Warm Maj9 — Mechanical Thunk + Deep Open-Fifth Resolve",
+          notes: "Tactile hardware meets studio Rhodes: A heavy, damped two-stage latch (the deep cousin of A1's Sort detent) seats V(add9) (D3+A3) into a lush, open-fifth G Major 9th (G2+D3+G3+B3+G4+soft A4).",
+          play(t) {
+            const g = gapSec() * 1.15;
+            const r = resReverb();
+            const G2 = 98.0;
+            const G3 = 196.0;
+            // Beat 1 — First mechanical press + warm D3+A3 suspension
+            softLatch(t, { freqStart: 138, freqEnd: 52, peak: 0.23, decay: 0.055 });
+            warmRhodes(t, G2 * (3 / 2), { peak: 0.18, decay: g + 0.1, reverbSend: r * 0.14 });
+            warmRhodes(t, G3 * (9 / 8), { peak: 0.15, decay: g + 0.1, reverbSend: r * 0.14 });
+            // Beat 2 — Deeper seated latch + wide open-fifth Gmaj9 chord
+            const t2 = t + g;
+            softLatch(t2, { freqStart: 112, freqEnd: 46, peak: 0.27, decay: 0.078 });
+            warmBass(t2, G2, { peak: 0.3, decay: 1.42, reverbSend: r * 0.35 });
+            warmFelt(t2, G2 * (3 / 2), { peak: 0.15, decay: 1.25, reverbSend: r * 0.5 });
+            warmRhodes(t2, G3, { peak: 0.17, decay: 1.22, reverbSend: r * 0.72 });
+            warmRhodes(t2, G3 * (5 / 4), { peak: 0.14, decay: 1.22, reverbSend: r * 0.92 });
+            warmBell(t2 + 0.01, G3 * 2, { peak: 0.19, decay: 1.42, reverbSend: r * 1.35, shimmer: true });
+            warmBell(t2 + 0.024, G3 * (9 / 4), { peak: 0.08, decay: 1.45, reverbSend: r * 1.45 });
+          },
+        },
+      ];
+
+      // --- 2. MUSIC-THEORY SUSPENSE → RESOLUTION CHIMES (Just Intonation!) ---
       // Base roots:
       //   Key of G (tonic G3 = 196.00 Hz):  5:4 B3 = 245.00, 4:3 C4 = 261.33, 3:2 D4 = 294.00, 15:8 F#3 = 183.75, G4 = 392.00
       //   Key of F (tonic F3 = 174.61 Hz):  5:4 A3 = 218.27, 4:3 Bb3 = 232.82, 3:2 C4 = 261.92, F4 = 349.23, A4 = 436.53
@@ -353,7 +558,6 @@
           play(t) {
             const g = gapSec();
             const r = resReverb();
-            // Dominant F3 (dry, anticipatory) -> Tonic Bb4 (exact 8/3 ratio, wide reverberant home arrival)
             warmBell(t, 174.61, { peak: 0.25, decay: 0.26, reverbSend: r * 0.12 });
             warmBell(t + g, 174.61 * (8 / 3), { peak: 0.24, decay: 0.78, reverbSend: r * 1.15, shimmer: true });
           },
@@ -366,10 +570,8 @@
             const g = gapSec();
             const r = resReverb();
             const G3 = 196.0;
-            // Suspense: G3 root + suspended 4th C4 (4:3), dry & tight
             warmFelt(t, G3, { peak: 0.2, decay: g + 0.55, reverbSend: r * 0.15 });
             warmFelt(t, G3 * (4 / 3), { peak: 0.21, decay: g + 0.08, reverbSend: r * 0.1 });
-            // Release: 4th resolves down a half-step to Just 3rd (5:4) + wide G4 octave bloom
             warmFelt(t + g, G3 * (5 / 4), { peak: 0.2, decay: 0.72, reverbSend: r * 0.95 });
             warmBell(t + g, G3 * 2, { peak: 0.19, decay: 0.82, reverbSend: r * 1.25, shimmer: true });
           },
@@ -382,10 +584,8 @@
             const g = gapSec();
             const r = resReverb();
             const F3 = 174.61;
-            // Suspense: F3 + G3 (9:8 whole-step cluster — warm, floating tension)
             warmRhodes(t, F3, { peak: 0.2, decay: g + 0.58, reverbSend: r * 0.15 });
             warmRhodes(t, F3 * (9 / 8), { peak: 0.19, decay: g + 0.08, reverbSend: r * 0.12 });
-            // Release: blooms wide into Just 5th C4 (3:2) + luminous Major 10th A4 (5:2)
             warmRhodes(t + g, F3 * (3 / 2), { peak: 0.15, decay: 0.65, reverbSend: r * 0.85 });
             warmBell(t + g, F3 * (5 / 2), { peak: 0.22, decay: 0.84, reverbSend: r * 1.25, shimmer: true });
           },
@@ -398,10 +598,8 @@
             const g = gapSec();
             const r = resReverb();
             const G3 = 196.0;
-            // Tension: quiet, dry tritone (leading tone 15/16 below G3 + 7th 4/3 above G3)
             warmFelt(t, G3 * (15 / 16), { peak: 0.16, decay: g + 0.06, reverbSend: r * 0.08 });
             warmFelt(t, G3 * (4 / 3), { peak: 0.16, decay: g + 0.06, reverbSend: r * 0.08 });
-            // Release: contrary semitone lock into G3 + Just B3 (5:4) + expansive G4 bloom
             warmFelt(t + g, G3, { peak: 0.22, decay: 0.72, reverbSend: r * 0.7 });
             warmFelt(t + g, G3 * (5 / 4), { peak: 0.18, decay: 0.76, reverbSend: r * 0.95 });
             warmBell(t + g, G3 * 2, { peak: 0.19, decay: 0.88, reverbSend: r * 1.3, shimmer: true });
@@ -415,10 +613,8 @@
             const g = gapSec();
             const r = resReverb();
             const F3 = 174.61;
-            // Dominant V: C3 (3/4 of F3) + leading tone E4 (15/8 of F3)
             warmBell(t, F3 * (3 / 4), { peak: 0.22, decay: g + 0.08, reverbSend: r * 0.1 });
             warmBell(t, F3 * (15 / 8), { peak: 0.14, decay: g + 0.06, reverbSend: r * 0.12 });
-            // Tonic I: F3 + F4 (semitone up from E4!) + warm Just A4 (5/2) halo
             warmBell(t + g, F3, { peak: 0.21, decay: 0.65, reverbSend: r * 0.6 });
             warmBell(t + g, F3 * 2, { peak: 0.22, decay: 0.82, reverbSend: r * 1.2, shimmer: true });
             warmBell(t + g + 0.012, F3 * (5 / 2), { peak: 0.12, decay: 0.86, reverbSend: r * 1.3 });
@@ -426,16 +622,14 @@
         },
         {
           id: "r6-plagal-rest",
-          name: "R6. Plagal 'Put to Rest' Cadence — IV → I in G (C4+E4 → G3+D4+B4)",
+          name: "R6. Plagal 'Put to Rest' Cadence — IV → I in G (C4+E4 → G3+D4+B4) [Live Winner]",
           notes: "Theory: The gentle 'Amen' cadence. Subdominant IV (C4 + E4) relaxes smoothly into a wide, open Tonic G-major voicing (G3 + D4 + Just B4). Peaceful, zero urgency, pure relief.",
           play(t) {
             const g = gapSec();
             const r = resReverb();
             const G3 = 196.0;
-            // Subdominant IV: C4 (4/3) + E4 (5/3) — warm, mild lift
             warmRhodes(t, G3 * (4 / 3), { peak: 0.19, decay: g + 0.09, reverbSend: r * 0.15 });
             warmRhodes(t, G3 * (5 / 3), { peak: 0.15, decay: g + 0.09, reverbSend: r * 0.15 });
-            // Tonic I: grounding G3 + Just 5th D4 (3/2) + luminous wide 10th B4 (5/2)
             warmRhodes(t + g, G3, { peak: 0.23, decay: 0.72, reverbSend: r * 0.65 });
             warmRhodes(t + g, G3 * (3 / 2), { peak: 0.16, decay: 0.76, reverbSend: r * 0.95 });
             warmBell(t + g, G3 * (5 / 2), { peak: 0.18, decay: 0.9, reverbSend: r * 1.3, shimmer: true });
@@ -443,7 +637,7 @@
         },
       ];
 
-      // --- 2. LOCKED SORT SOUND (A1. Mechanical Detent + Soft V→I Resolve) ---
+      // --- 3. LOCKED SORT SOUND (A1. Mechanical Detent + Soft V→I Resolve) ---
 
       function playA1Tick(t, progress = 0.5) {
         const jitter = 1 + (Math.random() - 0.5) * 0.035;
@@ -453,15 +647,13 @@
       }
 
       function playSortComplete(t) {
-        // Gentle V→I resolve (G4 → C5) at end of sort burst
         playTone(t, { type: "sine", freq: 392.0, peak: 0.13, attack: 0.006, decay: 0.24, reverbSend: 0.2 });
         playTone(t + 0.06, { type: "sine", freq: 523.25, peak: 0.14, attack: 0.006, decay: 0.44, reverbSend: 0.45 });
       }
 
-      // --- 3. REOPEN SOUND (Tonic → Dominant Half-Cadence: subtly re-opens suspense) ---
+      // --- 4. REOPEN SOUND (Tonic → Dominant Half-Cadence: subtly re-opens suspense) ---
 
       function playReopen(t) {
-        // Descending C4 → G3 (I → V): gentle musical "put back on the shelf / reopened"
         playTone(t, { type: "sine", freq: shiftFreq(261.63), peak: 0.13, attack: 0.004, decay: 0.09, reverbSend: 0.08 });
         playTone(t + 0.06, { type: "sine", freq: shiftFreq(196.0), peak: 0.12, attack: 0.004, decay: 0.15, reverbSend: 0.12 });
       }
@@ -515,32 +707,99 @@
 
       // --- RENDER UNSTYLED UI ---
 
+      const cleanList = document.getElementById("cleanList");
       const doneList = document.getElementById("doneList");
       const comboDoneSel = document.getElementById("comboDone");
+      const comboCleanSel = document.getElementById("comboClean");
+      const comboTasksEl = document.getElementById("comboTasks");
+      const comboCleanBtn = document.getElementById("comboCleanBtn");
 
-      for (const d of DONE_SOUNDS) {
-        const p = document.createElement("p");
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.textContent = "Play";
-        btn.addEventListener("click", () => {
-          ensureAudio();
-          d.play(ctx.currentTime);
-          statusEl.textContent = `Played: ${d.name} (shift=${pitchShiftVal.textContent}, reverb=${reverbVal.textContent}, gap=${gapVal.textContent}ms)`;
-        });
+      function renderSoundList(items, container, selectEl, defaultId) {
+        for (const item of items) {
+          const p = document.createElement("p");
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.textContent = "Play";
+          btn.addEventListener("click", () => {
+            ensureAudio();
+            item.play(ctx.currentTime);
+            statusEl.textContent = `Played: ${item.name} (shift=${pitchShiftVal.textContent}, reverb=${reverbVal.textContent}, gap=${gapVal.textContent}ms)`;
+          });
 
-        const strong = document.createElement("strong");
-        strong.textContent = ` ${d.name}`;
-        const br = document.createElement("br");
-        p.append(btn, strong, br, document.createTextNode(d.notes));
-        doneList.appendChild(p);
+          const strong = document.createElement("strong");
+          strong.textContent = ` ${item.name}`;
+          const br = document.createElement("br");
+          p.append(btn, strong, br, document.createTextNode(item.notes));
+          container.appendChild(p);
 
-        const opt = document.createElement("option");
-        opt.value = d.id;
-        opt.textContent = d.name;
-        comboDoneSel.appendChild(opt);
+          const opt = document.createElement("option");
+          opt.value = item.id;
+          opt.textContent = item.name;
+          if (item.id === defaultId) opt.selected = true;
+          selectEl.appendChild(opt);
+        }
       }
 
+      renderSoundList(CLEAN_SOUNDS, cleanList, comboCleanSel, CLEAN_SOUNDS[0].id);
+      renderSoundList(DONE_SOUNDS, doneList, comboDoneSel, "r6-plagal-rest");
+
+      const DEMO_TASKS = [
+        {
+          title: "Review thesis outline",
+          steps: ["Draft section 1 (shares Done sound)", "Email advisor (shares Done sound)"],
+        },
+        { title: "Fix OAuth refresh edge case" },
+        { title: "Buy coffee beans" },
+        { title: "Schedule dentist appointment" },
+      ];
+
+      function updateComboCleanState() {
+        const doneCount = comboTasksEl.querySelectorAll('input[data-task="1"]:checked').length;
+        comboCleanBtn.disabled = doneCount === 0;
+        comboCleanBtn.textContent = doneCount > 0 ? `Clean (${doneCount} done)` : "Clean";
+      }
+
+      function resetComboTasks() {
+        comboTasksEl.innerHTML = "";
+        for (const task of DEMO_TASKS) {
+          const li = document.createElement("li");
+          const label = document.createElement("label");
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.dataset.task = "1";
+          label.append(cb, ` ${task.title}`);
+          li.appendChild(label);
+          if (task.steps) {
+            const ul = document.createElement("ul");
+            for (const step of task.steps) {
+              const sli = document.createElement("li");
+              const slabel = document.createElement("label");
+              const scb = document.createElement("input");
+              scb.type = "checkbox";
+              slabel.append(scb, ` ${step}`);
+              sli.appendChild(slabel);
+              ul.appendChild(sli);
+            }
+            li.appendChild(ul);
+          }
+          comboTasksEl.appendChild(li);
+        }
+        updateComboCleanState();
+      }
+
+      resetComboTasks();
+
+      document.getElementById("refDoneBtn").addEventListener("click", () => {
+        ensureAudio();
+        const r6 = DONE_SOUNDS.find((x) => x.id === "r6-plagal-rest");
+        if (r6) r6.play(ctx.currentTime);
+        statusEl.textContent = "Played Live Done reference (R6. Plagal 'Put to Rest').";
+      });
+      document.getElementById("refReopenBtn").addEventListener("click", () => {
+        ensureAudio();
+        playReopen(ctx.currentTime);
+        statusEl.textContent = "Played Live Reopen reference (I → V half-cadence).";
+      });
       document.getElementById("a1SingleBtn").addEventListener("click", () => {
         ensureAudio();
         playA1Tick(ctx.currentTime, 0.5);
@@ -557,10 +816,28 @@
         statusEl.textContent = "Played Reopen (I → V half-cadence).";
       });
       document.getElementById("comboRunSort").addEventListener("click", simulateA1Burst);
+      document.getElementById("comboResetBtn").addEventListener("click", () => {
+        resetComboTasks();
+        statusEl.textContent = "Reset playground tasks.";
+      });
 
-      document.getElementById("comboTasks").addEventListener("change", (e) => {
+      comboCleanBtn.addEventListener("click", () => {
+        const checked = [...comboTasksEl.querySelectorAll('input[data-task="1"]:checked')];
+        if (!checked.length) return;
+        for (const cb of checked) cb.closest("li")?.remove();
+        updateComboCleanState();
+        ensureAudio();
+        const c = CLEAN_SOUNDS.find((x) => x.id === comboCleanSel.value);
+        if (c) c.play(ctx.currentTime);
+        statusEl.textContent = `Cleaned ${checked.length} done item(s) — ${c?.name}`;
+      });
+
+      comboTasksEl.addEventListener("change", (e) => {
         const cb = e.target;
         if (!(cb instanceof HTMLInputElement)) return;
+        const label = cb.closest("label");
+        if (label) label.style.textDecoration = cb.checked ? "line-through" : "";
+        updateComboCleanState();
         ensureAudio();
         if (!cb.checked) {
           playReopen(ctx.currentTime);

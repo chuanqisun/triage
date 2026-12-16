@@ -11,6 +11,7 @@ import {
   type TodoTask,
 } from "./api.ts";
 import {
+  clearDoneTasks,
   deriveTabs,
   emptyWorkspace,
   getSelectedListId,
@@ -23,7 +24,7 @@ import {
 
 const GEMINI_KEY_STORAGE = "gemini_api_key";
 
-export type SoundCue = "sortTick" | "sortComplete" | "done" | "reopen";
+export type SoundCue = "sortTick" | "sortComplete" | "done" | "reopen" | "clean";
 
 const readGeminiKey = () => {
   try {
@@ -283,12 +284,24 @@ export function sort() {
   );
 }
 
+export function cleanDone() {
+  const list = currentList();
+  const ws = state.ws;
+  if (!list || state.loadedListId !== list.id || state.busy) return;
+  const removed = clearDoneTasks(ws);
+  if (!removed) return;
+  onCue("clean");
+  flushPersist();
+  log(`Clean: cleared ${removed} done item(s) (${ws.tasks.length} remaining).`);
+}
+
 export function toggleTask(task: TodoTask) {
   const list = currentList();
   if (!list) return;
   const ws = state.ws;
   const prevStatus = task.status;
   const prevModified = task.lastModifiedDateTime;
+  const prevScores = ws.scoresByTaskId[task.id];
   const next = prevStatus === "completed" ? "notStarted" : "completed";
   void runToggle(
     task.id,
@@ -302,6 +315,11 @@ export function toggleTask(task: TodoTask) {
       return () => {
         task.status = prevStatus;
         task.lastModifiedDateTime = prevModified;
+        if (!ws.tasks.some((t) => t.id === task.id)) {
+          ws.tasks = [task, ...ws.tasks];
+          if (prevScores) ws.scoresByTaskId[task.id] = prevScores;
+          saveWorkspace(list.id, ws);
+        }
       };
     },
     async () => {
