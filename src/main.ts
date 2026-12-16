@@ -1,11 +1,13 @@
 import "./style.css";
 import { html, nothing, render } from "lit-html";
 import type { TodoTask } from "./api.ts";
+import { playSfx, unlockSfx, type SoundCue } from "./sfx.ts";
 import {
   categorize,
   currentList,
   getTabs,
   init,
+  onEvent,
   reload,
   selectList,
   setCutoff,
@@ -17,6 +19,7 @@ import {
   toggleAuth,
   toggleStep,
   toggleTask,
+  type AppEvent,
 } from "./store.ts";
 
 const URL_RE = /https?:\/\/[^\s<>"'`]+/gi;
@@ -123,6 +126,23 @@ function paint() {
   const pre = root.querySelector<HTMLPreElement>(".log-list");
   if (drawer?.open && pre) pre.scrollTop = pre.scrollHeight;
 }
+
+const EVENT_TO_SFX: Record<AppEvent, SoundCue> = {
+  "sort:item": "sortTick",
+  "sort:done": "sortComplete",
+  "item:done": "done",
+  "item:open": "reopen",
+};
+
+const unlockOnce = () => {
+  unlockSfx();
+  window.removeEventListener("pointerdown", unlockOnce, true);
+  window.removeEventListener("keydown", unlockOnce, true);
+};
+window.addEventListener("pointerdown", unlockOnce, true);
+window.addEventListener("keydown", unlockOnce, true);
+
+onEvent((ev) => playSfx(EVENT_TO_SFX[ev]));
 
 subscribe(() => {
   if (rafId === null) rafId = requestAnimationFrame(paint);

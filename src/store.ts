@@ -25,6 +25,8 @@ interface PersistedWorkspace {
   selectedTab: string;
 }
 
+export type AppEvent = "sort:item" | "sort:done" | "item:done" | "item:open";
+
 export interface TabData {
   key: string;
   title: string;
@@ -74,9 +76,19 @@ export const state = {
 let abort: AbortController | null = null;
 let persistTimer: number | null = null;
 let onChange: () => void = () => {};
+const eventListeners = new Set<(event: AppEvent) => void>();
 
 export const subscribe = (listener: () => void) => {
   onChange = listener;
+};
+
+export const onEvent = (listener: (event: AppEvent) => void) => {
+  eventListeners.add(listener);
+  return () => eventListeners.delete(listener);
+};
+
+const emit = (event: AppEvent) => {
+  for (const listener of eventListeners) listener(event);
 };
 
 export const currentList = () => state.lists[state.selectedListIdx] ?? null;
@@ -310,8 +322,10 @@ export function sort() {
     await scoreTasksAcrossLabels(state.tasks, state.labels, key, signal, (id, scores, d, tot) => {
       state.scoresByTaskId[id] = scores;
       state.progress = `Sorting ${d}/${tot} tasks with gemini-decision-2...`;
+      emit("sort:item");
       commit();
     });
+    emit("sort:done");
     log(`Sort: scored ${state.tasks.length} tasks across ${state.labels.length} categories.`);
   });
 }
@@ -324,6 +338,7 @@ export function toggleTask(task: TodoTask) {
     const updated = await patchTaskStatus(list.id, task.id, next);
     task.status = updated.status ?? next;
     if (updated.lastModifiedDateTime) task.lastModifiedDateTime = updated.lastModifiedDateTime;
+    emit(task.status === "completed" ? "item:done" : "item:open");
     return `Marked ${next === "completed" ? "done" : "open"}: "${task.title || "(untitled)"}"`;
   });
 }
@@ -335,6 +350,7 @@ export function toggleStep(task: TodoTask, item: ChecklistItem) {
   void runToggle(`${task.id}:${item.id}`, "toggle step", async () => {
     const updated = await patchChecklistItem(list.id, task.id, item.id, next);
     item.isChecked = updated.isChecked ?? next;
+    emit(item.isChecked ? "item:done" : "item:open");
     return `Marked step ${item.isChecked ? "done" : "open"}: "${item.displayName}"`;
   });
 }
