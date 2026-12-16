@@ -1,10 +1,18 @@
-* {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
 
 body {
   margin: 0;
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family:
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    Roboto,
+    sans-serif;
   line-height: 1.45;
   overflow: hidden;
 }
@@ -22,24 +30,27 @@ body {
   justify-content: space-between;
   gap: 8px;
   padding: 8px 12px;
+  background: #f5f5f5;
   border-bottom: 1px solid #ccc;
 }
 
 .header-left,
 .header-right,
-.header-slider,
+.header-slider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .task-header,
 .step-item {
   display: flex;
   align-items: center;
-  gap: 8px;
 }
 
-.header-left,
-.header-right,
-.header-slider,
 .task-header {
-  flex-wrap: wrap;
+  padding-right: 12px;
 }
 
 .header-slider {
@@ -58,6 +69,7 @@ body {
 .group-controls {
   position: sticky;
   top: 0;
+  z-index: 1;
   background: white;
   padding: 8px 12px;
   border-bottom: 1px solid #ccc;
@@ -86,7 +98,10 @@ body {
 
 .task-item {
   border-bottom: 1px solid #e0e0e0;
-  padding: 10px 12px;
+}
+
+.task-item:hover {
+  background: #f7f7f7;
 }
 
 [role="tabpanel"] > p {
@@ -94,42 +109,65 @@ body {
   padding: 12px;
 }
 
-.task-item.is-done > .task-header,
-.step-item.is-done {
-  opacity: 0.6;
+.task-item.is-done > .task-header .task-title,
+.task-item.is-done > .task-header .task-meta,
+.step-item.is-done .step-title {
+  opacity: 0.55;
 }
 
 .done-circle {
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  border: 1.5px solid #555;
-  background: white;
-  color: white;
-  padding: 0;
-  cursor: pointer;
+  align-self: stretch;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 12px;
-  line-height: 1;
+  padding: 10px 8px 10px 12px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
   flex-shrink: 0;
 }
 
+.done-circle::before {
+  content: "";
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid #999;
+  background: white;
+  color: white;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+}
+
 .done-circle.small {
+  padding: 3px 8px 3px 4px;
+}
+
+.done-circle.small::before {
   width: 16px;
   height: 16px;
-  font-size: 10px;
+  font-size: 11px;
 }
 
-.done-circle:hover {
-  border-color: #111;
+.done-circle:hover::before {
+  border-color: #555;
 }
 
-.task-item.is-done > .task-header .done-circle,
-.step-item.is-done .done-circle {
-  background: #333;
-  border-color: #333;
+.task-item.is-done > .task-header .done-circle::before,
+.step-item.is-done .done-circle::before {
+  content: "✓";
+  background: #888;
+  border-color: #888;
+}
+
+.task-item.is-done > .task-header .done-circle:hover::before,
+.step-item.is-done .done-circle:hover::before {
+  background: #555;
+  border-color: #555;
 }
 
 .task-title,
@@ -141,6 +179,11 @@ body {
 
 .task-title {
   font-weight: 600;
+  padding: 10px 0;
+}
+
+.step-title {
+  padding: 2px 0;
 }
 
 .task-item.is-done > .task-header .task-title,
@@ -152,6 +195,8 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  margin-left: 8px;
+  padding: 10px 0;
   font-size: 0.85em;
   color: #555;
   font-variant-numeric: tabular-nums;
@@ -164,25 +209,31 @@ body {
 
 .task-checklist,
 .task-notes {
-  margin: 6px 0 0 28px;
   overflow-wrap: anywhere;
 }
 
 .task-checklist {
+  margin: 0 12px 0 36px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
 }
 
 .task-notes {
+  margin: 0 12px 0 40px;
   white-space: pre-wrap;
   font-family: inherit;
   font-size: 0.92em;
   color: #333;
 }
 
+.task-checklist:last-child,
+.task-notes:last-child {
+  padding-bottom: 10px;
+}
+
 .app-footer {
   flex-shrink: 0;
+  background: #f5f5f5;
   border-top: 1px solid #ccc;
   padding: 6px 12px;
   font-size: 0.85em;

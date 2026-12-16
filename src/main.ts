@@ -66,11 +66,11 @@ const taskTemplate = ({ task, score }: { task: TodoTask; score?: string }) => {
 
   return html`<li class=${done ? "task-item is-done" : "task-item"}>
 <div class="task-header">
-<button type="button" class="done-circle" aria-pressed=${String(done)} title=${done ? "Mark as open" : "Mark as done"} ?disabled=${state.togglingIds.has(task.id)} @click=${() => toggleTask(task)}>${done ? "✓" : ""}</button>
+<button type="button" class="done-circle" aria-pressed=${String(done)} title=${done ? "Mark as open" : "Mark as done"} ?disabled=${state.togglingIds.has(task.id)} @click=${() => toggleTask(task)}></button>
 <span class="task-title">${linkify(task.title || "(untitled)")}</span>
 ${timeText || score ? html`<span class="task-meta">${timeText ? html`<span class="task-time" title=${updatedTitle}>${timeText}</span>` : nothing}${timeText && score ? html`<span class="task-sep">·</span>` : nothing}${score ? html`<span class="task-score">${score}</span>` : nothing}</span>` : nothing}
 </div>
-${task.checklistItems?.length ? html`<ul class="task-checklist">${task.checklistItems.map((c) => html`<li class=${c.isChecked ? "step-item is-done" : "step-item"}><button type="button" class="done-circle small" aria-pressed=${String(c.isChecked)} title=${c.isChecked ? "Mark step open" : "Mark step done"} ?disabled=${state.togglingIds.has(`${task.id}:${c.id}`)} @click=${() => toggleStep(task, c)}>${c.isChecked ? "✓" : ""}</button><span class="step-title">${linkify(c.displayName)}</span></li>`)}</ul>` : nothing}
+${task.checklistItems?.length ? html`<ul class="task-checklist">${task.checklistItems.map((c) => html`<li class=${c.isChecked ? "step-item is-done" : "step-item"}><button type="button" class="done-circle small" aria-pressed=${String(c.isChecked)} title=${c.isChecked ? "Mark step open" : "Mark step done"} ?disabled=${state.togglingIds.has(`${task.id}:${c.id}`)} @click=${() => toggleStep(task, c)}></button><span class="step-title">${linkify(c.displayName)}</span></li>`)}</ul>` : nothing}
 ${notes ? html`<pre class="task-notes">${linkify(notes)}</pre>` : nothing}
 </li>`;
 };
