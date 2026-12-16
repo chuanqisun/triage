@@ -3,18 +3,20 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Triage Soundboard (v2 — Done Chime Iteration)</title>
+    <title>Triage Soundboard (v3 — Music Theory Resolutions)</title>
   </head>
   <body>
-    <h1>Triage Soundboard — v2</h1>
+    <h1>Triage Soundboard — v3 (Suspense → Resolution)</h1>
     <p>
-      Locked in: <strong>A1. Mechanical Detent</strong> (+ soft resolve chime) for Sort, and
-      <strong>sub-items share the main Mark as Done chime</strong>. Iterating below on lower pitch,
-      wider intervals, warmer harmonious tones, and stereo reverb bloom on Note 2.
+      Key music-theory insight: earlier chimes moved <code>1 → 5</code> (like <code>C → G</code>),
+      which is a <strong>half cadence</strong> — harmonically it <em>opens a question</em> rather
+      than resolving tension. Below are 6 genuine <strong>tension → resolution</strong> designs in a
+      deep, warm register using <strong>Just Intonation</strong> (zero beating), voice-leading
+      semitone pulls, and damped stereo reverb bloom on the resolution.
     </p>
 
     <fieldset>
-      <legend>Global &amp; Done Chime Tuning</legend>
+      <legend>Global &amp; Resolution Tuning</legend>
       <p>
         <label>
           Master Volume:
@@ -24,31 +26,30 @@
       </p>
       <p>
         <label>
-          Done Pitch Shift (semitones):
+          Pitch Shift (semitones):
           <input id="pitchShiftSlider" type="range" min="-12" max="6" step="1" value="0" />
           <span id="pitchShiftVal">0</span>
         </label>
         &nbsp;
         <label>
-          Note 2 Reverb:
-          <input id="reverbSlider" type="range" min="0" max="1" step="0.05" value="0.55" />
-          <span id="reverbVal">0.55</span>
+          Resolution Reverb:
+          <input id="reverbSlider" type="range" min="0" max="1" step="0.05" value="0.6" />
+          <span id="reverbVal">0.60</span>
         </label>
         &nbsp;
         <label>
-          Note 1→2 Delay (ms):
-          <input id="gapSlider" type="range" min="50" max="140" step="2" value="84" />
-          <span id="gapVal">84</span>
+          Suspense → Release Timing (ms):
+          <input id="gapSlider" type="range" min="50" max="180" step="2" value="104" />
+          <span id="gapVal">104</span>
         </label>
       </p>
       <p id="status">Ready.</p>
     </fieldset>
 
-    <h2>1. Mark as Done (Two-Note Chime Iterations — Shared by Main &amp; Sub-Items)</h2>
+    <h2>1. Mark as Done — Suspense → Resolution Designs (R1–R6)</h2>
     <p>
-      Deep warm register (F3–A3 roots → E4–C5 top notes), wide consonant intervals (Major 6th,
-      Octave, Major 9th, Major 10th, Open 12th), balanced 2nd harmonic for laptop-speaker warmth,
-      and a clean damped stereo reverb bloom on Note 2.
+      Beat 1 is dry and slightly unstable (creating gentle expectation); Beat 2 lands on the
+      Just-Intonation Tonic with lush stereo hall bloom. Shared by main tasks and sub-items.
     </p>
     <div id="doneList"></div>
 
@@ -80,16 +81,16 @@
 
     <h2>3. Reopen / Uncheck</h2>
     <p>
-      <button id="reopenBtn" type="button">Play Reopen (Soft Descending)</button>
-      — Quiet downward step when unchecking a task or sub-item.
+      <button id="reopenBtn" type="button">Play Reopen (I → V Half-Cadence Question)</button>
+      — Quietly steps back into an open unresolved interval (the musical inverse of Done).
     </p>
 
-    <h2>4. Live Combo Playground (A1 Sort + Selected Done Chime)</h2>
+    <h2>4. Live Combo Playground (A1 Sort + Selected Resolution)</h2>
     <fieldset>
       <legend>Audition Together (Main Tasks &amp; Sub-Items Share Done Sound)</legend>
       <p>
         <label>
-          Done Chime:
+          Done Resolution:
           <select id="comboDone"></select>
         </label>
         <button id="comboRunSort" type="button">Run A1 Sort Burst</button>
@@ -98,8 +99,8 @@
         <li>
           <label><input type="checkbox" /> Review thesis outline</label>
           <ul>
-            <li><label><input type="checkbox" /> Draft section 1 (shares Done chime)</label></li>
-            <li><label><input type="checkbox" /> Email advisor (shares Done chime)</label></li>
+            <li><label><input type="checkbox" /> Draft section 1 (shares Done sound)</label></li>
+            <li><label><input type="checkbox" /> Email advisor (shares Done sound)</label></li>
           </ul>
         </li>
         <li><label><input type="checkbox" /> Fix OAuth refresh edge case</label></li>
@@ -108,7 +109,7 @@
     </fieldset>
 
     <script>
-      // --- Shared Web Audio Engine (Dry Bus + Warm Damped Stereo Reverb Bus) ---
+      // --- Shared Web Audio Engine (Dry Bus + Clean Warm Damped Stereo Reverb Bus) ---
 
       let ctx = null;
       let masterGain = null;
@@ -131,11 +132,11 @@
       const stopBurstBtn = document.getElementById("stopBurstBtn");
       const statusEl = document.getElementById("status");
 
-      // Synthesize a warm, smooth, non-metallic stereo hall impulse response
-      function createWarmReverbIR(audioCtx, durationSec = 1.65, decayPower = 2.7) {
+      // Warm, smooth stereo room/hall impulse response (zero metallic ringing)
+      function createWarmReverbIR(audioCtx, durationSec = 1.75, decayPower = 2.6) {
         const sr = audioCtx.sampleRate;
         const len = Math.floor(sr * durationSec);
-        const preDelaySamples = Math.floor(sr * 0.014); // 14ms pre-delay keeps dry attack crisp
+        const preDelay = Math.floor(sr * 0.015);
         const ir = audioCtx.createBuffer(2, len, sr);
 
         for (let ch = 0; ch < 2; ch++) {
@@ -143,20 +144,18 @@
           let lp = 0;
           let lp2 = 0;
           for (let i = 0; i < len; i++) {
-            if (i < preDelaySamples) {
+            if (i < preDelay) {
               data[i] = 0;
               continue;
             }
-            const t = (i - preDelaySamples) / (len - preDelaySamples);
-            // Smooth onset fade-in (12ms) + natural exponential tail
-            const onset = Math.min(1, (i - preDelaySamples) / (sr * 0.012));
+            const t = (i - preDelay) / (len - preDelay);
+            const onset = Math.min(1, (i - preDelay) / (sr * 0.014));
             const decay = Math.pow(1 - t, decayPower);
             const white = Math.random() * 2 - 1;
-            // Two-pole progressive damping so highs soften naturally like a wooden room
-            const alpha = 0.28 - t * 0.16;
+            const alpha = 0.26 - t * 0.15;
             lp += alpha * (white - lp);
             lp2 += alpha * (lp - lp2);
-            data[i] = lp2 * decay * onset * 0.9;
+            data[i] = lp2 * decay * onset * 0.92;
           }
         }
         return ir;
@@ -177,30 +176,28 @@
           masterGain = ctx.createGain();
           masterGain.gain.value = Number(volSlider.value);
 
-          // Shared stereo reverb bus (HPF @ 160 Hz keeps low-register reverb clean & non-muddy)
           reverbNode = ctx.createConvolver();
-          reverbNode.buffer = createWarmReverbIR(ctx, 1.65, 2.7);
+          reverbNode.buffer = createWarmReverbIR(ctx, 1.75, 2.6);
 
           const reverbHPF = ctx.createBiquadFilter();
           reverbHPF.type = "highpass";
-          reverbHPF.frequency.value = 160;
+          reverbHPF.frequency.value = 155;
 
-          const reverbFilter = ctx.createBiquadFilter();
-          reverbFilter.type = "lowpass";
-          reverbFilter.frequency.value = 2800;
+          const reverbLPF = ctx.createBiquadFilter();
+          reverbLPF.type = "lowpass";
+          reverbLPF.frequency.value = 2600;
 
           reverbReturn = ctx.createGain();
-          reverbReturn.gain.value = 0.88;
+          reverbReturn.gain.value = 0.92;
 
           reverbNode.connect(reverbHPF);
-          reverbHPF.connect(reverbFilter);
-          reverbFilter.connect(reverbReturn);
+          reverbHPF.connect(reverbLPF);
+          reverbLPF.connect(reverbReturn);
           reverbReturn.connect(masterGain);
 
           masterGain.connect(comp);
           comp.connect(ctx.destination);
 
-          // Pre-baked white noise buffer for tactile transients
           const len = Math.floor(ctx.sampleRate * 0.5);
           noiseBuffer = ctx.createBuffer(1, len, ctx.sampleRate);
           const ch = noiseBuffer.getChannelData(0);
@@ -227,17 +224,15 @@
       });
 
       const shiftFreq = (hz) => hz * Math.pow(2, Number(pitchShiftSlider.value) / 12);
-      const note2Reverb = () => Number(reverbSlider.value);
-      const noteGapSec = () => Number(gapSlider.value) / 1000;
+      const resReverb = () => Number(reverbSlider.value);
+      const gapSec = () => Number(gapSlider.value) / 1000;
 
-      // Pop-free gain envelope
       function env(gainParam, t, peak, attack, decay) {
         gainParam.setValueAtTime(0.0001, t);
         gainParam.linearRampToValueAtTime(peak, t + attack);
         gainParam.exponentialRampToValueAtTime(0.0001, t + attack + decay);
       }
 
-      // Connect a source node to dry master + optional wet reverb send
       function route(node, reverbSend = 0) {
         node.connect(masterGain);
         if (reverbSend > 0.001) {
@@ -261,11 +256,10 @@
         src.connect(filt);
         filt.connect(g);
         route(g, reverbSend);
-
         src.start(t, Math.random() * 0.35, attack + decay + 0.02);
       }
 
-      function playTone(t, { type = "sine", freq = 440, freqEnd = null, rampDur = null, peak = 0.25, attack = 0.004, decay = 0.25, detune = 0, reverbSend = 0, lowpass = null }) {
+      function playTone(t, { type = "sine", freq = 220, freqEnd = null, rampDur = null, peak = 0.24, attack = 0.005, decay = 0.3, detune = 0, reverbSend = 0, lowpass = null }) {
         const osc = ctx.createOscillator();
         osc.type = type;
         osc.frequency.setValueAtTime(freq, t);
@@ -279,39 +273,39 @@
           const filt = ctx.createBiquadFilter();
           filt.type = "lowpass";
           filt.frequency.setValueAtTime(lowpass, t);
-          filt.frequency.exponentialRampToValueAtTime(Math.max(400, lowpass * 0.38), t + attack + decay);
+          filt.frequency.exponentialRampToValueAtTime(Math.max(360, lowpass * 0.38), t + attack + decay);
           osc.connect(filt);
           filt.connect(g);
         } else {
           osc.connect(g);
         }
-
         route(g, reverbSend);
         osc.start(t);
-        osc.stop(t + attack + decay + 0.04);
+        osc.stop(t + attack + decay + 0.05);
       }
 
-      // --- WARM INSTRUMENT VOICES FOR DONE CHIMES ---
-
-      // Warm concert bell / celesta: rich low-register harmonic balance so F3-A3 reads warmly on all speakers
-      function warmBell(t, hz, { peak = 0.24, decay = 0.48, reverbSend = 0.15, shimmer = false }) {
+      // Warm organic voices tuned for low-mid clarity + zero harshness
+      function warmBell(t, hz, { peak = 0.22, decay = 0.55, reverbSend = 0.15, shimmer = false, attack = 0.005 }) {
         const f = shiftFreq(hz);
-        playTone(t, { type: "sine", freq: f, peak, attack: 0.005, decay, reverbSend });
-        // Warm octave overtone (gives clear presence on laptop speakers without sounding bright)
-        playTone(t, { type: "sine", freq: f * 2, peak: peak * 0.24, attack: 0.004, decay: decay * 0.5, reverbSend: reverbSend * 0.75 });
-        // Subtle 3rd harmonic for acoustic wooden/bell body
-        playTone(t, { type: "sine", freq: f * 3, peak: peak * 0.045, attack: 0.003, decay: decay * 0.22, reverbSend: reverbSend * 0.45 });
-        // Subtle unison chorus pair on Note 2 for lush width
+        playTone(t, { type: "sine", freq: f, peak, attack, decay, reverbSend });
+        playTone(t, { type: "sine", freq: f * 2, peak: peak * 0.22, attack: 0.004, decay: decay * 0.45, reverbSend: reverbSend * 0.7 });
+        playTone(t, { type: "sine", freq: f * 3, peak: peak * 0.035, attack: 0.003, decay: decay * 0.2, reverbSend: reverbSend * 0.4 });
         if (shimmer) {
-          playTone(t, { type: "sine", freq: f, detune: 3.5, peak: peak * 0.34, attack: 0.006, decay: decay * 1.05, reverbSend: reverbSend * 1.15 });
-          playTone(t, { type: "sine", freq: f, detune: -3.5, peak: peak * 0.28, attack: 0.007, decay: decay * 1.0, reverbSend: reverbSend * 1.15 });
+          playTone(t, { type: "sine", freq: f, detune: 3.2, peak: peak * 0.32, attack: 0.007, decay: decay * 1.08, reverbSend: reverbSend * 1.15 });
+          playTone(t, { type: "sine", freq: f, detune: -3.2, peak: peak * 0.26, attack: 0.008, decay: decay * 1.02, reverbSend: reverbSend * 1.15 });
         }
-        // Tiny soft felt-mallet touch
-        playNoise(t, { filterType: "lowpass", freq: Math.min(1800, f * 3.5), q: 0.8, peak: peak * 0.12, attack: 0.001, decay: 0.009 });
+        playNoise(t, { filterType: "lowpass", freq: Math.min(1600, f * 3), q: 0.7, peak: peak * 0.1, attack: 0.001, decay: 0.009 });
       }
 
-      // Warm Rhodes / Wurlitzer tine: gentle FM bell attack decaying into velvety sine body
-      function warmRhodes(t, hz, { peak = 0.26, decay = 0.54, reverbSend = 0.18 }) {
+      function warmFelt(t, hz, { peak = 0.22, decay = 0.58, reverbSend = 0.18, attack = 0.006 }) {
+        const f = shiftFreq(hz);
+        playTone(t, { type: "sine", freq: f, peak: peak * 0.85, attack, decay, reverbSend });
+        playTone(t, { type: "triangle", freq: f, peak: peak * 0.3, attack: 0.004, decay: decay * 0.52, lowpass: f * 3.2, reverbSend: reverbSend * 0.8 });
+        playTone(t, { type: "sine", freq: f * 2, peak: peak * 0.15, attack: 0.004, decay: decay * 0.38, reverbSend: reverbSend * 0.65 });
+        playNoise(t, { filterType: "lowpass", freq: 780, q: 0.7, peak: peak * 0.11, attack: 0.001, decay: 0.01 });
+      }
+
+      function warmRhodes(t, hz, { peak = 0.22, decay = 0.6, reverbSend = 0.18 }) {
         const f = shiftFreq(hz);
         const carrier = ctx.createOscillator();
         const mod = ctx.createOscillator();
@@ -322,14 +316,14 @@
         carrier.type = "sine";
         carrier.frequency.setValueAtTime(f, t);
         mod.type = "sine";
-        mod.frequency.setValueAtTime(f * 3, t); // 3x stays warm & woody in lower register
+        mod.frequency.setValueAtTime(f * 3, t);
 
-        modGain.gain.setValueAtTime(f * 0.55, t);
-        modGain.gain.exponentialRampToValueAtTime(0.01, t + 0.06);
+        modGain.gain.setValueAtTime(f * 0.45, t);
+        modGain.gain.exponentialRampToValueAtTime(0.01, t + 0.055);
 
         filt.type = "lowpass";
-        filt.frequency.setValueAtTime(2000, t);
-        filt.frequency.exponentialRampToValueAtTime(720, t + decay);
+        filt.frequency.setValueAtTime(1900, t);
+        filt.frequency.exponentialRampToValueAtTime(680, t + decay);
 
         env(out.gain, t, peak, 0.005, decay);
 
@@ -345,87 +339,111 @@
         mod.stop(t + 0.1);
       }
 
-      // Soft felt piano / harp pluck: rounded triangle+sine blend through warm lowpass
-      function warmFeltPluck(t, hz, { peak = 0.26, decay = 0.58, reverbSend = 0.2 }) {
-        const f = shiftFreq(hz);
-        playTone(t, { type: "sine", freq: f, peak: peak * 0.85, attack: 0.005, decay, reverbSend });
-        playTone(t, { type: "triangle", freq: f, peak: peak * 0.34, attack: 0.004, decay: decay * 0.6, lowpass: f * 3.6, reverbSend: reverbSend * 0.85 });
-        playTone(t, { type: "sine", freq: f * 2, peak: peak * 0.16, attack: 0.004, decay: decay * 0.42, reverbSend: reverbSend * 0.7 });
-        playNoise(t, { filterType: "lowpass", freq: 850, q: 0.7, peak: peak * 0.14, attack: 0.001, decay: 0.01 });
-      }
-
-      // --- 1. ITERATED TWO-NOTE DONE CHIMES (D1–D6, Deep Warm Register) ---
+      // --- 1. MUSIC-THEORY SUSPENSE → RESOLUTION CHIMES (Just Intonation!) ---
+      // Base roots:
+      //   Key of G (tonic G3 = 196.00 Hz):  5:4 B3 = 245.00, 4:3 C4 = 261.33, 3:2 D4 = 294.00, 15:8 F#3 = 183.75, G4 = 392.00
+      //   Key of F (tonic F3 = 174.61 Hz):  5:4 A3 = 218.27, 4:3 Bb3 = 232.82, 3:2 C4 = 261.92, F4 = 349.23, A4 = 436.53
+      //   Key of Bb (tonic Bb3 = 233.08 Hz): Dominant F3 = 174.61 (3:4 below Bb3), Bb4 = 466.16 (exact 8:3 above F3!)
 
       const DONE_SOUNDS = [
         {
-          id: "d1-maj6-bell",
-          name: "D1. Warm Bell — Major 6th (G3 → E4)",
-          notes: "196 Hz → 330 Hz (1.68× gap). Full octave below v2's D1 — rich cello-like G3 lifting gently to a warm reverberant E4.",
+          id: "r1-dominant-11th",
+          name: "R1. Pure 2-Note Authentic Arrival — V → I Wide 11th (F3 → Bb4)",
+          notes: "Theory: Unlike C→G (half-cadence question), F3 (5̂) → Bb4 (1̂) is an exact 8:3 Just ascending 11th (octave + 4th). Pure 2 single notes where Note 2 acoustically 'lands home' into lush reverb.",
           play(t) {
-            const g = noteGapSec();
-            const r2 = note2Reverb();
-            warmBell(t, 196.0, { peak: 0.26, decay: 0.34, reverbSend: r2 * 0.2 });
-            warmBell(t + g, 329.63, { peak: 0.25, decay: 0.64, reverbSend: r2, shimmer: true });
+            const g = gapSec();
+            const r = resReverb();
+            // Dominant F3 (dry, anticipatory) -> Tonic Bb4 (exact 8/3 ratio, wide reverberant home arrival)
+            warmBell(t, 174.61, { peak: 0.25, decay: 0.26, reverbSend: r * 0.12 });
+            warmBell(t + g, 174.61 * (8 / 3), { peak: 0.24, decay: 0.78, reverbSend: r * 1.15, shimmer: true });
           },
         },
         {
-          id: "d2-octave-bloom",
-          name: "D2. Deep Octave Bloom (A3 → A4)",
-          notes: "220 Hz → 440 Hz (2.0× gap). Grounding baritone A3 jumping a full octave to a warm blooming A4. Calm, pure, zero harshness.",
+          id: "r2-sus4-release",
+          name: "R2. Classic 4–3 Suspension Release — Gsus4 → G (C4 → B3 + G4 bloom)",
+          notes: "Theory: The textbook 'exhale' suspension! Beat 1 suspends C4 (4̂) over warm G3 (floating tension); Beat 2 glides down a magnetic semitone to pure Just B3 (5:4) as G4 blooms in the hall.",
           play(t) {
-            const g = noteGapSec();
-            const r2 = note2Reverb();
-            warmBell(t, 220.0, { peak: 0.26, decay: 0.36, reverbSend: r2 * 0.2 });
-            warmBell(t + g, 440.0, { peak: 0.24, decay: 0.68, reverbSend: r2 * 1.1, shimmer: true });
+            const g = gapSec();
+            const r = resReverb();
+            const G3 = 196.0;
+            // Suspense: G3 root + suspended 4th C4 (4:3), dry & tight
+            warmFelt(t, G3, { peak: 0.2, decay: g + 0.55, reverbSend: r * 0.15 });
+            warmFelt(t, G3 * (4 / 3), { peak: 0.21, decay: g + 0.08, reverbSend: r * 0.1 });
+            // Release: 4th resolves down a half-step to Just 3rd (5:4) + wide G4 octave bloom
+            warmFelt(t + g, G3 * (5 / 4), { peak: 0.2, decay: 0.72, reverbSend: r * 0.95 });
+            warmBell(t + g, G3 * 2, { peak: 0.19, decay: 0.82, reverbSend: r * 1.25, shimmer: true });
           },
         },
         {
-          id: "d3-maj10-bell",
-          name: "D3. Expansive Major 10th (F3 → A4)",
-          notes: "175 Hz → 440 Hz (2.52× gap, octave + major 3rd). Deep resonant F3 opening wide into a glowing warm A4 — spacious and deeply satisfying.",
+          id: "r3-sus2-lift",
+          name: "R3. Rising sus2 → Major 10th Lift — Fsus2 → F (F3+G3 → F3+A4)",
+          notes: "Theory: Upward, optimistic suspension release. Beat 1 holds open ambiguous sus2 (F3 + G3); Beat 2 resolves upward across a wide Major 10th to pure Just A4 (5:2) with warm C4 resonance.",
           play(t) {
-            const g = noteGapSec();
-            const r2 = note2Reverb();
-            warmBell(t, 174.61, { peak: 0.28, decay: 0.4, reverbSend: r2 * 0.2 });
-            warmBell(t + g, 440.0, { peak: 0.24, decay: 0.72, reverbSend: r2 * 1.15, shimmer: true });
+            const g = gapSec();
+            const r = resReverb();
+            const F3 = 174.61;
+            // Suspense: F3 + G3 (9:8 whole-step cluster — warm, floating tension)
+            warmRhodes(t, F3, { peak: 0.2, decay: g + 0.58, reverbSend: r * 0.15 });
+            warmRhodes(t, F3 * (9 / 8), { peak: 0.19, decay: g + 0.08, reverbSend: r * 0.12 });
+            // Release: blooms wide into Just 5th C4 (3:2) + luminous Major 10th A4 (5:2)
+            warmRhodes(t + g, F3 * (3 / 2), { peak: 0.15, decay: 0.65, reverbSend: r * 0.85 });
+            warmBell(t + g, F3 * (5 / 2), { peak: 0.22, decay: 0.84, reverbSend: r * 1.25, shimmer: true });
           },
         },
         {
-          id: "d4-rhodes-maj10",
-          name: "D4. Mellow Rhodes — Major 10th (G3 → B4)",
-          notes: "196 Hz → 494 Hz (2.52× gap). Cozy low electric piano G3 blooming wide into B4 with velvety hall tail.",
+          id: "r4-tritone-magnet",
+          name: "R4. Soft Tritone Magnet — V7 Shell → I in G (F#3+C4 → G3+B3+G4)",
+          notes: "Theory: Maximum tension-to-release contrast! Quiet tritone (F#3 + C4) pulls BOTH voices by contrary half-steps (F#3↑G3, C4↓B3) into a zero-beating Just G-major chord with hall reverb.",
           play(t) {
-            const g = noteGapSec();
-            const r2 = note2Reverb();
-            warmRhodes(t, 196.0, { peak: 0.28, decay: 0.38, reverbSend: r2 * 0.2 });
-            warmRhodes(t + g, 493.88, { peak: 0.25, decay: 0.7, reverbSend: r2 * 1.15 });
+            const g = gapSec();
+            const r = resReverb();
+            const G3 = 196.0;
+            // Tension: quiet, dry tritone (leading tone 15/16 below G3 + 7th 4/3 above G3)
+            warmFelt(t, G3 * (15 / 16), { peak: 0.16, decay: g + 0.06, reverbSend: r * 0.08 });
+            warmFelt(t, G3 * (4 / 3), { peak: 0.16, decay: g + 0.06, reverbSend: r * 0.08 });
+            // Release: contrary semitone lock into G3 + Just B3 (5:4) + expansive G4 bloom
+            warmFelt(t + g, G3, { peak: 0.22, decay: 0.72, reverbSend: r * 0.7 });
+            warmFelt(t + g, G3 * (5 / 4), { peak: 0.18, decay: 0.76, reverbSend: r * 0.95 });
+            warmBell(t + g, G3 * 2, { peak: 0.19, decay: 0.88, reverbSend: r * 1.3, shimmer: true });
           },
         },
         {
-          id: "d5-open-12th",
-          name: "D5. Resonant Open 12th (F3 → C5)",
-          notes: "175 Hz → 523 Hz (3.0× gap, octave + 5th). Deep 3:1 natural harmonic leap — F3's resonance locks straight into C5's stereo reverb tail.",
+          id: "r5-leading-tone-cadence",
+          name: "R5. Leading-Tone Authentic Cadence — V → I in F (C3+E4 → F3+F4+A4)",
+          notes: "Theory: Crisp dominant bass C3 + leading tone E4 (just 1 semitone below F4!) snapping upward into warm Tonic F3 + F4 + soft Just A4 glow. Classic, decisive 'task complete'.",
           play(t) {
-            const g = noteGapSec();
-            const r2 = note2Reverb();
-            warmBell(t, 174.61, { peak: 0.27, decay: 0.44, reverbSend: r2 * 0.22 });
-            warmBell(t + g, 523.25, { peak: 0.22, decay: 0.74, reverbSend: r2 * 1.2, shimmer: true });
+            const g = gapSec();
+            const r = resReverb();
+            const F3 = 174.61;
+            // Dominant V: C3 (3/4 of F3) + leading tone E4 (15/8 of F3)
+            warmBell(t, F3 * (3 / 4), { peak: 0.22, decay: g + 0.08, reverbSend: r * 0.1 });
+            warmBell(t, F3 * (15 / 8), { peak: 0.14, decay: g + 0.06, reverbSend: r * 0.12 });
+            // Tonic I: F3 + F4 (semitone up from E4!) + warm Just A4 (5/2) halo
+            warmBell(t + g, F3, { peak: 0.21, decay: 0.65, reverbSend: r * 0.6 });
+            warmBell(t + g, F3 * 2, { peak: 0.22, decay: 0.82, reverbSend: r * 1.2, shimmer: true });
+            warmBell(t + g + 0.012, F3 * (5 / 2), { peak: 0.12, decay: 0.86, reverbSend: r * 1.3 });
           },
         },
         {
-          id: "d6-felt-maj9",
-          name: "D6. Soft Felt Piano — Major 9th (G3 → A4)",
-          notes: "196 Hz → 440 Hz (2.25× gap). Warm intimate felt-piano G3 leaping a lyrical Major 9th into a lingering A4 room bloom.",
+          id: "r6-plagal-rest",
+          name: "R6. Plagal 'Put to Rest' Cadence — IV → I in G (C4+E4 → G3+D4+B4)",
+          notes: "Theory: The gentle 'Amen' cadence. Subdominant IV (C4 + E4) relaxes smoothly into a wide, open Tonic G-major voicing (G3 + D4 + Just B4). Peaceful, zero urgency, pure relief.",
           play(t) {
-            const g = noteGapSec();
-            const r2 = note2Reverb();
-            warmFeltPluck(t, 196.0, { peak: 0.28, decay: 0.38, reverbSend: r2 * 0.2 });
-            warmFeltPluck(t + g, 440.0, { peak: 0.25, decay: 0.74, reverbSend: r2 * 1.2 });
+            const g = gapSec();
+            const r = resReverb();
+            const G3 = 196.0;
+            // Subdominant IV: C4 (4/3) + E4 (5/3) — warm, mild lift
+            warmRhodes(t, G3 * (4 / 3), { peak: 0.19, decay: g + 0.09, reverbSend: r * 0.15 });
+            warmRhodes(t, G3 * (5 / 3), { peak: 0.15, decay: g + 0.09, reverbSend: r * 0.15 });
+            // Tonic I: grounding G3 + Just 5th D4 (3/2) + luminous wide 10th B4 (5/2)
+            warmRhodes(t + g, G3, { peak: 0.23, decay: 0.72, reverbSend: r * 0.65 });
+            warmRhodes(t + g, G3 * (3 / 2), { peak: 0.16, decay: 0.76, reverbSend: r * 0.95 });
+            warmBell(t + g, G3 * (5 / 2), { peak: 0.18, decay: 0.9, reverbSend: r * 1.3, shimmer: true });
           },
         },
       ];
 
-      // --- 2. LOCKED SORT SOUND (A1. Mechanical Detent + Soft Resolve) ---
+      // --- 2. LOCKED SORT SOUND (A1. Mechanical Detent + Soft V→I Resolve) ---
 
       function playA1Tick(t, progress = 0.5) {
         const jitter = 1 + (Math.random() - 0.5) * 0.035;
@@ -435,15 +453,17 @@
       }
 
       function playSortComplete(t) {
-        playTone(t, { type: "sine", freq: 523.25, peak: 0.14, attack: 0.006, decay: 0.26, reverbSend: 0.2 });
-        playTone(t + 0.045, { type: "sine", freq: 783.99, peak: 0.13, attack: 0.006, decay: 0.38, reverbSend: 0.35 });
+        // Gentle V→I resolve (G4 → C5) at end of sort burst
+        playTone(t, { type: "sine", freq: 392.0, peak: 0.13, attack: 0.006, decay: 0.24, reverbSend: 0.2 });
+        playTone(t + 0.06, { type: "sine", freq: 523.25, peak: 0.14, attack: 0.006, decay: 0.44, reverbSend: 0.45 });
       }
 
-      // --- 3. REOPEN SOUND ---
+      // --- 3. REOPEN SOUND (Tonic → Dominant Half-Cadence: subtly re-opens suspense) ---
 
       function playReopen(t) {
-        playTone(t, { type: "sine", freq: shiftFreq(293.66), peak: 0.14, attack: 0.004, decay: 0.09, reverbSend: 0.08 });
-        playTone(t + 0.055, { type: "sine", freq: shiftFreq(220.0), peak: 0.13, attack: 0.004, decay: 0.15, reverbSend: 0.12 });
+        // Descending C4 → G3 (I → V): gentle musical "put back on the shelf / reopened"
+        playTone(t, { type: "sine", freq: shiftFreq(261.63), peak: 0.13, attack: 0.004, decay: 0.09, reverbSend: 0.08 });
+        playTone(t + 0.06, { type: "sine", freq: shiftFreq(196.0), peak: 0.12, attack: 0.004, decay: 0.15, reverbSend: 0.12 });
       }
 
       // --- BURST SIMULATOR ---
@@ -502,7 +522,7 @@
         const p = document.createElement("p");
         const btn = document.createElement("button");
         btn.type = "button";
-        btn.textContent = "Play Chime";
+        btn.textContent = "Play";
         btn.addEventListener("click", () => {
           ensureAudio();
           d.play(ctx.currentTime);
@@ -534,7 +554,7 @@
       document.getElementById("reopenBtn").addEventListener("click", () => {
         ensureAudio();
         playReopen(ctx.currentTime);
-        statusEl.textContent = "Played Reopen sound.";
+        statusEl.textContent = "Played Reopen (I → V half-cadence).";
       });
       document.getElementById("comboRunSort").addEventListener("click", simulateA1Burst);
 
@@ -544,7 +564,7 @@
         ensureAudio();
         if (!cb.checked) {
           playReopen(ctx.currentTime);
-          statusEl.textContent = "Unchecked (Reopen sound)";
+          statusEl.textContent = "Unchecked (Reopen I → V)";
         } else {
           const d = DONE_SOUNDS.find((x) => x.id === comboDoneSel.value);
           if (d) d.play(ctx.currentTime);
