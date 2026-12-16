@@ -6,13 +6,7 @@
 
 body {
   margin: 0;
-  font-family:
-    system-ui,
-    -apple-system,
-    BlinkMacSystemFont,
-    "Segoe UI",
-    Roboto,
-    sans-serif;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   line-height: 1.45;
   overflow: hidden;
 }
@@ -41,16 +35,6 @@ body {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-}
-
-.task-header,
-.step-item {
-  display: flex;
-  align-items: center;
-}
-
-.task-header {
-  padding-right: 12px;
 }
 
 .header-slider {
@@ -109,10 +93,14 @@ body {
   padding: 12px;
 }
 
-.task-item.is-done > .task-header .task-title,
-.task-item.is-done > .task-header .task-meta,
-.step-item.is-done .step-title {
-  opacity: 0.55;
+.task-header,
+.step-item {
+  display: flex;
+  align-items: center;
+}
+
+.task-header {
+  padding-right: 12px;
 }
 
 .done-circle {
@@ -189,6 +177,11 @@ body {
 .task-item.is-done > .task-header .task-title,
 .step-item.is-done .step-title {
   text-decoration: line-through;
+  opacity: 0.55;
+}
+
+.task-item.is-done > .task-header .task-meta {
+  opacity: 0.55;
 }
 
 .task-meta {

@@ -19,18 +19,25 @@ interface TokenResp {
   scope?: string;
 }
 
-export async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
+export async function apiFetch(url: string, init?: RequestInit): Promise<Response> {
   const res = await fetch(url, init);
-  const data = (await res.json()) as Record<string, unknown>;
-  if (!res.ok) {
+  if (res.ok) return res;
+  let msg = `HTTP ${res.status}`;
+  try {
+    const data = (await res.json()) as Record<string, unknown>;
     const err = data.error as { code?: string; message?: string } | string | undefined;
-    const msg =
-      typeof err === "object"
+    msg =
+      (typeof err === "object"
         ? [err.code, err.message].filter(Boolean).join(": ")
-        : (data.error_description as string) || err || `HTTP ${res.status}`;
-    throw Object.assign(new Error(msg || `HTTP ${res.status}`), { status: res.status });
+        : (data.error_description as string) || err) || msg;
+  } catch {
+    // Non-JSON error body
   }
-  return data as T;
+  throw Object.assign(new Error(msg), { status: res.status });
+}
+
+export async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
+  return (await (await apiFetch(url, init)).json()) as T;
 }
 
 const b64url = (b: Uint8Array) =>

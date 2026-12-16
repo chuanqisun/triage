@@ -1,15 +1,15 @@
 import "./style.css";
 import { html, nothing, render } from "lit-html";
 import type { TodoTask } from "./api.ts";
-import { playSfx, unlockSfx, type SoundCue } from "./sfx.ts";
+import { playSfx, unlockSfx } from "./sfx.ts";
 import {
   categorize,
   currentList,
   getTabs,
   init,
-  onEvent,
   reload,
   selectList,
+  setCueHandler,
   setCutoff,
   setGeminiKey,
   setTab,
@@ -19,7 +19,6 @@ import {
   toggleAuth,
   toggleStep,
   toggleTask,
-  type AppEvent,
 } from "./store.ts";
 
 const URL_RE = /https?:\/\/[^\s<>"'`]+/gi;
@@ -59,6 +58,11 @@ function linkify(text: string) {
   return out.length ? out : text;
 }
 
+const scrollLogDrawer = (drawer: HTMLDetailsElement | null) => {
+  const pre = drawer?.open ? drawer.querySelector<HTMLPreElement>(".log-list") : null;
+  if (pre) pre.scrollTop = pre.scrollHeight;
+};
+
 const taskTemplate = ({ task, score }: { task: TodoTask; score?: string }) => {
   const done = task.status === "completed";
   const notes = task.body?.content?.trim();
@@ -79,11 +83,12 @@ ${notes ? html`<pre class="task-notes">${linkify(notes)}</pre>` : nothing}
 };
 
 const appTemplate = () => {
+  const { ws } = state;
   const list = currentList();
   const tabs = list ? getTabs() : [];
-  const activeTab = tabs.find((t) => t.key === state.selectedTab) ?? tabs.at(-1);
-  const canCategorize = state.signedIn && !state.busy && state.tasks.length > 0 && Boolean(state.geminiKey.trim());
-  const canSort = canCategorize && state.labels.length > 0;
+  const activeTab = tabs.find((t) => t.key === ws.selectedTab) ?? tabs.at(-1);
+  const canCategorize = state.signedIn && !state.busy && ws.tasks.length > 0 && Boolean(state.geminiKey.trim());
+  const canSort = canCategorize && ws.labels.length > 0;
 
   return html`<header class="app-header">
 <div class="header-left">
@@ -91,7 +96,7 @@ const appTemplate = () => {
 <input name="gemini-api-key-no-autofill" type="password" size="28" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" data-form-type="other" placeholder="Gemini API key" aria-label="Gemini API key" .value=${state.geminiKey} @input=${(e: Event) => setGeminiKey((e.target as HTMLInputElement).value)} />
 <button type="button" ?disabled=${!canCategorize} @click=${categorize}>Categorize</button>
 <button type="button" ?disabled=${!canSort} @click=${sort}>Sort</button>
-<label class="header-slider">Cutoff <input type="range" min="0" max="1" step="0.01" .value=${String(state.cutoff)} @input=${(e: Event) => setCutoff(Number((e.target as HTMLInputElement).value))} /> <span>${state.cutoff.toFixed(2)}</span></label>
+<label class="header-slider">Cutoff <input type="range" min="0" max="1" step="0.01" .value=${String(ws.cutoff)} @input=${(e: Event) => setCutoff(Number((e.target as HTMLInputElement).value))} /> <span>${ws.cutoff.toFixed(2)}</span></label>
 </div>
 <div class="header-right">
 <button type="button" ?disabled=${!state.signedIn} @click=${reload}>Reload</button>
@@ -105,11 +110,7 @@ ${list && activeTab ? html`<div class="group-controls">
 <div role="tabpanel">${activeTab.items.length ? html`<ol class="task-list">${activeTab.items.map((item) => taskTemplate(item))}</ol>` : html`<p>(No items.)</p>`}</div>` : nothing}
 </main>
 <footer class="app-footer">
-<details class="log-drawer" @toggle=${(e: Event) => {
-    const d = e.target as HTMLDetailsElement;
-    const pre = d.querySelector<HTMLPreElement>(".log-list");
-    if (d.open && pre) pre.scrollTop = pre.scrollHeight;
-  }}>
+<details class="log-drawer" @toggle=${(e: Event) => scrollLogDrawer(e.target as HTMLDetailsElement)}>
 <summary>${state.progress ?? state.logs.at(-1) ?? "Idle."}</summary>
 <pre class="log-list">${state.logs.join("\n")}</pre>
 </details>
@@ -122,19 +123,8 @@ let rafId: number | null = null;
 function paint() {
   rafId = null;
   render(appTemplate(), root);
-  const drawer = root.querySelector<HTMLDetailsElement>(".log-drawer");
-  const pre = root.querySelector<HTMLPreElement>(".log-list");
-  if (drawer?.open && pre) pre.scrollTop = pre.scrollHeight;
+  scrollLogDrawer(root.querySelector<HTMLDetailsElement>(".log-drawer"));
 }
-
-const EVENT_TO_SFX: Record<AppEvent, SoundCue> = {
-  "categorize:item": "sortTick",
-  "categorize:done": "sortComplete",
-  "sort:item": "sortTick",
-  "sort:done": "sortComplete",
-  "item:done": "done",
-  "item:open": "reopen",
-};
 
 const unlockOnce = () => {
   unlockSfx();
@@ -144,8 +134,7 @@ const unlockOnce = () => {
 window.addEventListener("pointerdown", unlockOnce, true);
 window.addEventListener("keydown", unlockOnce, true);
 
-onEvent((ev) => playSfx(EVENT_TO_SFX[ev]));
-
+setCueHandler(playSfx);
 subscribe(() => {
   if (rafId === null) rafId = requestAnimationFrame(paint);
 });

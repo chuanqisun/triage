@@ -1,5 +1,5 @@
 import { JSONParser } from "@streamparser/json";
-import { getAccessToken, getStoredTokens, jsonFetch } from "./auth.ts";
+import { apiFetch, getAccessToken, getStoredTokens, jsonFetch } from "./auth.ts";
 
 const GRAPH_BASE = "https://graph.microsoft.com/v1.0";
 const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta";
@@ -103,15 +103,14 @@ export const patchChecklistItem = (
     { isChecked }
   );
 
-// --- Gemini API (Hydrogen + Decisions 2) ---
+// --- Gemini API (Hydrogen SSE + Decisions 2) ---
 
-const geminiPost = <T>(path: string, apiKey: string, body: unknown, signal: AbortSignal) =>
-  jsonFetch<T>(`${GEMINI_BASE}/${path}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-    body: JSON.stringify(body),
-    signal,
-  });
+const geminiInit = (apiKey: string, body: unknown, signal: AbortSignal): RequestInit => ({
+  method: "POST",
+  headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+  body: JSON.stringify(body),
+  signal,
+});
 
 const formatTask = (t: TodoTask) =>
   [
@@ -153,61 +152,42 @@ export async function proposeLabels(
     "- Keep each label name to 1–2 words.\n\nTasks:\n" +
     tasks.map((t, i) => `${i + 1}. ${formatTask(t)}`).join("\n\n");
 
-  const res = await fetch(
+  const res = await apiFetch(
     `${GEMINI_BASE}/models/gemini-4-hydrogen:streamGenerateContent?alt=sse`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-      body: JSON.stringify({
+    geminiInit(
+      apiKey,
+      {
         contents: [{ parts: [{ text: prompt }] }],
         generationConfig: {
           thinkingConfig: { thinkingLevel: "low" },
           responseMimeType: "application/json",
           responseSchema: LABEL_SCHEMA,
         },
-      }),
-      signal,
-    }
+      },
+      signal
+    )
   );
-
-  if (!res.ok) {
-    let msg = `HTTP ${res.status}`;
-    try {
-      const data = (await res.json()) as { error?: { message?: string } };
-      if (data.error?.message) msg = data.error.message;
-    } catch {
-      // Fall back to HTTP status
-    }
-    throw new Error(msg);
-  }
   if (!res.body) throw new Error("Streaming response body unavailable.");
 
   const labels: ProposedLabel[] = [];
   const parser = new JSONParser({ paths: ["$.labels.*"], keepStack: false });
   parser.onValue = ({ value }) => {
-    if (
-      value &&
-      typeof value === "object" &&
-      "name" in value &&
-      "description" in value &&
-      typeof value.name === "string" &&
-      typeof value.description === "string"
-    ) {
-      const label: ProposedLabel = { name: value.name, description: value.description };
+    const v = value as Partial<ProposedLabel> | null;
+    if (typeof v?.name === "string" && typeof v.description === "string") {
+      const label: ProposedLabel = { name: v.name, description: v.description };
       labels.push(label);
       onLabel?.(label);
     }
   };
 
-  const handleSseLine = (line: string) => {
+  const feedLine = (line: string) => {
     if (!line.startsWith("data:")) return;
     const payload = line.slice(5).trim();
     if (!payload) return;
     const chunk = JSON.parse(payload) as {
       candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
     };
-    const parts = chunk.candidates?.[0]?.content?.parts ?? [];
-    for (const p of parts) {
+    for (const p of chunk.candidates?.[0]?.content?.parts ?? []) {
       if (!p.thought && p.text && !parser.isEnded) parser.write(p.text);
     }
   };
@@ -215,18 +195,21 @@ export async function proposeLabels(
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buf = "";
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true });
-    const lines = buf.split(/\r?\n/);
-    buf = lines.pop() ?? "";
-    for (const line of lines) handleSseLine(line);
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const lines = buf.split(/\r?\n/);
+      buf = lines.pop() ?? "";
+      for (const line of lines) feedLine(line);
+    }
+    buf += decoder.decode();
+    for (const line of buf.split(/\r?\n/)) feedLine(line);
+    if (!parser.isEnded) parser.end();
+  } finally {
+    reader.releaseLock();
   }
-  buf += decoder.decode();
-  for (const line of buf.split(/\r?\n/)) handleSseLine(line);
-  if (!parser.isEnded) parser.end();
 
   if (!labels.length) throw new Error("Hydrogen returned an empty label list.");
   return labels;
@@ -254,11 +237,9 @@ export async function scoreTasksAcrossLabels(
   const worker = async () => {
     while (cursor < tasks.length) {
       const task = tasks[cursor++];
-      const res = await geminiPost<{ answers?: Record<string, { noul?: number }> }>(
-        "decisions",
-        apiKey,
-        { model: "gemini-decision-2", input: formatTask(task), questions },
-        signal
+      const res = await jsonFetch<{ answers?: Record<string, { noul?: number }> }>(
+        `${GEMINI_BASE}/decisions`,
+        geminiInit(apiKey, { model: "gemini-decision-2", input: formatTask(task), questions }, signal)
       );
       const scores = labels.map((_, li) => res.answers?.[`label_${li}`]?.noul ?? 0);
       onScore(task.id, scores, ++done, tasks.length);
