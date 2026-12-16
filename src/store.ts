@@ -216,15 +216,22 @@ async function runBusy(ctx: string, fn: (signal: AbortSignal) => Promise<void>) 
   }
 }
 
-async function runToggle(lockKey: string, ctx: string, fn: () => Promise<string>) {
+async function runToggle(
+  lockKey: string,
+  ctx: string,
+  apply: () => () => void,
+  sync: () => Promise<string>
+) {
   if (state.togglingIds.has(lockKey)) return;
+  const revert = apply();
   state.togglingIds.add(lockKey);
   commit();
   try {
-    const msg = await fn();
+    const msg = await sync();
     persistNow();
     log(msg);
   } catch (err) {
+    revert();
     logError(ctx, err);
   } finally {
     state.togglingIds.delete(lockKey);
@@ -333,26 +340,51 @@ export function sort() {
 export function toggleTask(task: TodoTask) {
   const list = currentList();
   if (!list) return;
-  const next = task.status === "completed" ? "notStarted" : "completed";
-  void runToggle(task.id, "toggle task", async () => {
-    const updated = await patchTaskStatus(list.id, task.id, next);
-    task.status = updated.status ?? next;
-    if (updated.lastModifiedDateTime) task.lastModifiedDateTime = updated.lastModifiedDateTime;
-    emit(task.status === "completed" ? "item:done" : "item:open");
-    return `Marked ${next === "completed" ? "done" : "open"}: "${task.title || "(untitled)"}"`;
-  });
+  const prevStatus = task.status;
+  const prevModified = task.lastModifiedDateTime;
+  const next = prevStatus === "completed" ? "notStarted" : "completed";
+  void runToggle(
+    task.id,
+    "toggle task",
+    () => {
+      task.status = next;
+      task.lastModifiedDateTime = new Date().toISOString();
+      emit(next === "completed" ? "item:done" : "item:open");
+      return () => {
+        task.status = prevStatus;
+        task.lastModifiedDateTime = prevModified;
+      };
+    },
+    async () => {
+      const updated = await patchTaskStatus(list.id, task.id, next);
+      task.status = updated.status ?? next;
+      if (updated.lastModifiedDateTime) task.lastModifiedDateTime = updated.lastModifiedDateTime;
+      return `Marked ${next === "completed" ? "done" : "open"}: "${task.title || "(untitled)"}"`;
+    }
+  );
 }
 
 export function toggleStep(task: TodoTask, item: ChecklistItem) {
   const list = currentList();
   if (!list) return;
-  const next = !item.isChecked;
-  void runToggle(`${task.id}:${item.id}`, "toggle step", async () => {
-    const updated = await patchChecklistItem(list.id, task.id, item.id, next);
-    item.isChecked = updated.isChecked ?? next;
-    emit(item.isChecked ? "item:done" : "item:open");
-    return `Marked step ${item.isChecked ? "done" : "open"}: "${item.displayName}"`;
-  });
+  const prevChecked = item.isChecked;
+  const next = !prevChecked;
+  void runToggle(
+    `${task.id}:${item.id}`,
+    "toggle step",
+    () => {
+      item.isChecked = next;
+      emit(next ? "item:done" : "item:open");
+      return () => {
+        item.isChecked = prevChecked;
+      };
+    },
+    async () => {
+      const updated = await patchChecklistItem(list.id, task.id, item.id, next);
+      item.isChecked = updated.isChecked ?? next;
+      return `Marked step ${item.isChecked ? "done" : "open"}: "${item.displayName}"`;
+    }
+  );
 }
 
 export function setGeminiKey(value: string) {

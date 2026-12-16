@@ -1,6 +1,6 @@
 const CLIENT_ID = "321d01ed-8253-4ba6-bb94-4e9902b4b698";
 const OAUTH_BASE = "https://login.microsoftonline.com/consumers/oauth2/v2.0";
-const REDIRECT_URI = window.location.origin;
+const REDIRECT_URI = `${window.location.origin}${import.meta.env.BASE_URL}`;
 const SCOPES = "Tasks.ReadWrite offline_access User.Read";
 const TOKEN_KEY = "ms_graph_oauth_tokens";
 const PKCE_KEY = "ms_graph_oauth_pkce";
