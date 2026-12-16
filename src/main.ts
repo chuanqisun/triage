@@ -55,31 +55,30 @@ interface ProposedLabel {
 }
 
 interface ClassificationResult {
-  listName: string;
   labels: ProposedLabel[];
   tasks: TodoTask[];
   /** scores[taskIndex][labelIndex] = calibrated probability in [0, 1] */
   scores: number[][];
 }
 
-const signInBtn = document.getElementById("signInBtn") as HTMLButtonElement;
-const signOutBtn = document.getElementById("signOutBtn") as HTMLButtonElement;
-const fetchListsBtn = document.getElementById("fetchListsBtn") as HTMLButtonElement;
+const reloadBtn = document.getElementById("reloadBtn") as HTMLButtonElement;
+const listSelect = document.getElementById("listSelect") as HTMLSelectElement;
 const geminiKeyInput = document.getElementById("geminiKeyInput") as HTMLInputElement;
-const authStatusEl = document.getElementById("authStatus") as HTMLParagraphElement;
-const statusEl = document.getElementById("status") as HTMLParagraphElement;
-const errorEl = document.getElementById("error") as HTMLDivElement;
-const listsSection = document.getElementById("listsSection") as HTMLDivElement;
-const groupedSection = document.getElementById("groupedSection") as HTMLDivElement;
-const itemsSection = document.getElementById("itemsSection") as HTMLDivElement;
+const classifyBtn = document.getElementById("classifyBtn") as HTMLButtonElement;
+const authBtn = document.getElementById("authBtn") as HTMLButtonElement;
+const tasksSection = document.getElementById("tasksSection") as HTMLDivElement;
+const logDrawer = document.getElementById("logDrawer") as HTMLDetailsElement;
+const logSummary = document.getElementById("logSummary") as HTMLElement;
+const logList = document.getElementById("logList") as HTMLPreElement;
 
-let classifyBtn: HTMLButtonElement | null = null;
 let activeAbort: AbortController | null = null;
+let allLists: TodoList[] = [];
 let loadedList: TodoList | null = null;
 let loadedTasks: TodoTask[] = [];
 let latestClassification: ClassificationResult | null = null;
 let cutoffConfidence = 0.5;
-let selectedGroupIndex = 0;
+let selectedTabKey = "all";
+const logEntries: string[] = [];
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -90,11 +89,25 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-function showError(err: unknown) {
-  const message = err instanceof Error ? err.message : String(err);
-  errorEl.textContent = "";
-  errorEl.appendChild(el("strong", `Error: ${message}`));
+function log(message: string) {
+  const ts = new Date().toLocaleTimeString([], { hour12: false });
+  const line = `[${ts}] ${message}`;
+  logEntries.push(line);
+  logSummary.textContent = line;
+  logList.textContent = logEntries.join("\n");
+  logList.scrollTop = logList.scrollHeight;
 }
+
+function logError(context: string, err: unknown) {
+  const message = err instanceof Error ? err.message : String(err);
+  log(`ERROR (${context}): ${message}`);
+}
+
+logDrawer.addEventListener("toggle", () => {
+  if (logDrawer.open) {
+    logList.scrollTop = logList.scrollHeight;
+  }
+});
 
 function loadTokens(): StoredTokens | null {
   try {
@@ -110,25 +123,12 @@ function saveTokens(tokens: StoredTokens | null) {
   else localStorage.removeItem(TOKEN_KEY);
 }
 
-function updateAuthUI() {
-  const tokens = loadTokens();
-  const signedIn = Boolean(tokens?.accessToken);
-  signOutBtn.disabled = !signedIn;
-  fetchListsBtn.disabled = !signedIn;
-  if (!signedIn || !tokens) {
-    authStatusEl.textContent = "Not signed in.";
-    return;
-  }
-  const hasWrite = /\bTasks\.ReadWrite\b/i.test(tokens.scope ?? "");
-  const scopeInfo = tokens.scope ? `scopes: ${tokens.scope}` : "scopes: unknown (pre-update token)";
-  const writeWarning = hasWrite ? "" : " — missing Tasks.ReadWrite (click Sign in to re-consent)";
-  authStatusEl.textContent = `Signed in (expires ${new Date(tokens.expiresAt).toLocaleTimeString()}, ${scopeInfo})${writeWarning}.`;
-}
-
-function updateClassifyBtn() {
-  if (classifyBtn) {
-    classifyBtn.disabled = loadedTasks.length === 0 || !geminiKeyInput.value.trim();
-  }
+function updateControlsUI() {
+  const signedIn = Boolean(loadTokens()?.accessToken);
+  authBtn.textContent = signedIn ? "Sign out" : "Sign in";
+  reloadBtn.disabled = !signedIn;
+  listSelect.disabled = !signedIn || allLists.length === 0;
+  classifyBtn.disabled = !signedIn || loadedTasks.length === 0 || !geminiKeyInput.value.trim();
 }
 
 // --- OAuth 2.0 PKCE ---
@@ -169,7 +169,7 @@ async function postToken(params: Record<string, string>) {
 }
 
 async function signIn() {
-  errorEl.textContent = "";
+  log("Auth: redirecting to Microsoft sign-in...");
   const verifier = randomString(64);
   const challenge = await sha256Base64Url(verifier);
   const state = randomString(16);
@@ -191,6 +191,21 @@ async function signIn() {
   window.location.href = `https://login.microsoftonline.com/${AUTHORITY}/oauth2/v2.0/authorize?${params}`;
 }
 
+function signOut() {
+  activeAbort?.abort();
+  saveTokens(null);
+  sessionStorage.removeItem(PKCE_KEY);
+  allLists = [];
+  listSelect.textContent = "";
+  tasksSection.textContent = "";
+  loadedList = null;
+  loadedTasks = [];
+  latestClassification = null;
+  selectedTabKey = "all";
+  updateControlsUI();
+  log("Auth: signed out.");
+}
+
 async function handleOAuthCallback(): Promise<boolean> {
   const params = new URLSearchParams(window.location.search);
   const error = params.get("error");
@@ -201,15 +216,14 @@ async function handleOAuthCallback(): Promise<boolean> {
   window.history.replaceState({}, document.title, window.location.pathname);
 
   if (error) {
-    showError(new Error(params.get("error_description") || error));
-    statusEl.textContent = "Sign-in failed.";
+    logError("auth", params.get("error_description") || error);
     return false;
   }
 
   const saved = sessionStorage.getItem(PKCE_KEY);
   sessionStorage.removeItem(PKCE_KEY);
   if (!saved) {
-    showError(new Error("Missing PKCE session state. Try signing in again."));
+    logError("auth", "Missing PKCE session state. Try signing in again.");
     return false;
   }
 
@@ -218,11 +232,11 @@ async function handleOAuthCallback(): Promise<boolean> {
     state: string;
   };
   if (state !== expectedState) {
-    showError(new Error("OAuth state mismatch. Try signing in again."));
+    logError("auth", "OAuth state mismatch. Try signing in again.");
     return false;
   }
 
-  statusEl.textContent = "Exchanging code for tokens...";
+  log("Auth: exchanging authorization code for tokens...");
   try {
     const data = await postToken({
       client_id: CLIENT_ID,
@@ -238,12 +252,11 @@ async function handleOAuthCallback(): Promise<boolean> {
       expiresAt: Date.now() + (data.expires_in ?? 3600) * 1000,
       scope: data.scope,
     });
-    updateAuthUI();
-    statusEl.textContent = "Signed in.";
+    updateControlsUI();
+    log(`Auth: signed in (scopes: ${data.scope ?? "unknown"}).`);
     return true;
   } catch (err) {
-    statusEl.textContent = "Token exchange failed.";
-    showError(err);
+    logError("auth", err);
     return false;
   }
 }
@@ -259,7 +272,7 @@ async function getAccessToken(forceRefresh = false): Promise<string> {
     throw new Error("Session expired. Please sign in again.");
   }
 
-  statusEl.textContent = "Refreshing access token...";
+  log("Auth: refreshing access token...");
   const data = await postToken({
     client_id: CLIENT_ID,
     grant_type: "refresh_token",
@@ -274,7 +287,8 @@ async function getAccessToken(forceRefresh = false): Promise<string> {
     scope: data.scope ?? tokens.scope,
   };
   saveTokens(updated);
-  updateAuthUI();
+  updateControlsUI();
+  log(`Auth: token refreshed (expires ${new Date(updated.expiresAt).toLocaleTimeString()}).`);
   return updated.accessToken;
 }
 
@@ -306,7 +320,7 @@ async function graphRequest<T>(
     if (res.status === 403 && options.method === "PATCH") {
       const granted = loadTokens()?.scope || "none/unknown";
       throw new Error(
-        `403 (${graphMsg || "Forbidden"}) — granted scopes: [${granted}]. Click 'Sign in with Microsoft' to re-consent Tasks.ReadWrite.`
+        `403 (${graphMsg || "Forbidden"}) — granted scopes: [${granted}]. Sign out and sign in to grant Tasks.ReadWrite.`
       );
     }
     throw new Error(graphMsg || `HTTP ${res.status}`);
@@ -316,21 +330,6 @@ async function graphRequest<T>(
 
 function graphGet<T>(url: string, signal: AbortSignal): Promise<T> {
   return graphRequest<T>(url, { signal });
-}
-
-async function toggleTaskStatus(task: TodoTask): Promise<void> {
-  if (!loadedList) return;
-  const nextStatus = task.status === "completed" ? "notStarted" : "completed";
-  const url = `${GRAPH_BASE}/me/todo/lists/${encodeURIComponent(loadedList.id)}/tasks/${encodeURIComponent(task.id)}`;
-  const updated = await graphRequest<TodoTask>(url, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ status: nextStatus }),
-  });
-  task.status = updated.status ?? nextStatus;
-  if (updated.lastModifiedDateTime) {
-    task.lastModifiedDateTime = updated.lastModifiedDateTime;
-  }
 }
 
 async function fetchAllPages<T>(initialUrl: string, signal: AbortSignal): Promise<T[]> {
@@ -344,6 +343,23 @@ async function fetchAllPages<T>(initialUrl: string, signal: AbortSignal): Promis
   }
 
   return items;
+}
+
+async function toggleTaskStatus(task: TodoTask): Promise<void> {
+  if (!loadedList) return;
+  const nextStatus = task.status === "completed" ? "notStarted" : "completed";
+  const label = nextStatus === "completed" ? "done" : "open";
+  const url = `${GRAPH_BASE}/me/todo/lists/${encodeURIComponent(loadedList.id)}/tasks/${encodeURIComponent(task.id)}`;
+  const updated = await graphRequest<TodoTask>(url, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ status: nextStatus }),
+  });
+  task.status = updated.status ?? nextStatus;
+  if (updated.lastModifiedDateTime) {
+    task.lastModifiedDateTime = updated.lastModifiedDateTime;
+  }
+  log(`Marked ${label}: "${task.title || "(untitled)"}"`);
 }
 
 // --- Gemini API (Hydrogen + Decisions 2) ---
@@ -477,49 +493,44 @@ async function classifyLoadedTasks() {
   activeAbort = new AbortController();
   const { signal } = activeAbort;
 
-  errorEl.textContent = "";
-  groupedSection.textContent = "";
-  if (classifyBtn) classifyBtn.disabled = true;
+  classifyBtn.disabled = true;
 
   try {
-    statusEl.textContent = `Proposing labels with gemini-4-hydrogen (low thinking) for ${loadedTasks.length} tasks...`;
+    log(`Classify: proposing labels with gemini-4-hydrogen for ${loadedTasks.length} tasks...`);
     const labels = await proposeLabels(loadedTasks, apiKey, signal);
+    log(`Classify: proposed ${labels.length} labels (${labels.map((l) => l.name).join(", ")}).`);
 
     const scores: number[][] = new Array(loadedTasks.length);
     let completed = 0;
     let nextIndex = 0;
     const concurrency = Math.min(6, loadedTasks.length);
 
-    statusEl.textContent = `Proposed ${labels.length} labels. Classifying 0/${loadedTasks.length} tasks with gemini-decision-2...`;
-
     const worker = async () => {
       while (nextIndex < loadedTasks.length) {
         const idx = nextIndex++;
         scores[idx] = await scoreTaskAcrossLabels(loadedTasks[idx], labels, apiKey, signal);
         completed++;
-        statusEl.textContent = `Classifying ${completed}/${loadedTasks.length} tasks with gemini-decision-2...`;
+        logSummary.textContent = `Classifying ${completed}/${loadedTasks.length} tasks with gemini-decision-2...`;
       }
     };
 
     await Promise.all(Array.from({ length: concurrency }, () => worker()));
 
     latestClassification = {
-      listName: loadedList.displayName,
       labels,
       tasks: loadedTasks,
       scores,
     };
-    selectedGroupIndex = 0;
+    selectedTabKey = "label_0";
 
-    renderGroupedResults();
-    statusEl.textContent = `Classified ${loadedTasks.length} tasks across ${labels.length} labels.`;
+    renderTasksView();
+    log(`Classify: scored ${loadedTasks.length} tasks across ${labels.length} labels.`);
   } catch (err) {
     if ((err as Error).name !== "AbortError") {
-      statusEl.textContent = "Classification failed.";
-      showError(err);
+      logError("classify", err);
     }
   } finally {
-    updateClassifyBtn();
+    updateControlsUI();
   }
 }
 
@@ -542,12 +553,7 @@ function formatRelativeTime(iso?: string): string {
   return `${Math.floor(day / 365)}y ago`;
 }
 
-function renderTask(
-  task: TodoTask,
-  rank: number,
-  scoreLabel?: string,
-  extraRaw?: unknown
-): HTMLLIElement {
+function renderTask(task: TodoTask, rank: number, scoreLabel?: string): HTMLLIElement {
   const li = el("li");
   li.className = "task-item";
 
@@ -581,14 +587,12 @@ function renderTask(
 
   toggleBtn.addEventListener("click", async () => {
     toggleBtn.disabled = true;
-    errorEl.textContent = "";
     try {
       await toggleTaskStatus(task);
       syncTaskState();
-      if (latestClassification) renderGroupedResults();
-      renderRawItemsList();
+      renderTasksView();
     } catch (err) {
-      showError(err);
+      logError("toggle task", err);
     } finally {
       toggleBtn.disabled = false;
     }
@@ -623,47 +627,12 @@ function renderTask(
     li.appendChild(pre);
   }
 
-  const raw = el("details");
-  raw.className = "task-raw";
-  raw.appendChild(el("summary", "Raw JSON"));
-  raw.addEventListener("toggle", () => {
-    if (raw.open && !raw.dataset.populated) {
-      raw.dataset.populated = "1";
-      const payload = extraRaw ? { ...task, _classification: extraRaw } : task;
-      raw.appendChild(el("pre", JSON.stringify(payload, null, 2)));
-    }
-  });
-  li.appendChild(raw);
-
   return li;
 }
 
-function renderRawItemsList() {
-  itemsSection.textContent = "";
+function renderTasksView() {
+  tasksSection.textContent = "";
   if (!loadedList) return;
-
-  itemsSection.appendChild(el("hr"));
-  itemsSection.appendChild(el("h2", `${loadedList.displayName} — ${loadedTasks.length} item(s)`));
-
-  if (loadedTasks.length === 0) {
-    itemsSection.appendChild(el("p", "(No open items.)"));
-    return;
-  }
-
-  const ol = el("ol");
-  ol.className = "task-list";
-  loadedTasks.forEach((task, idx) => ol.appendChild(renderTask(task, idx + 1)));
-  itemsSection.appendChild(ol);
-}
-
-function renderGroupedResults() {
-  groupedSection.textContent = "";
-  if (!latestClassification) return;
-
-  const { listName, labels, tasks, scores } = latestClassification;
-
-  groupedSection.appendChild(el("hr"));
-  groupedSection.appendChild(el("h2", `Grouped: ${listName}`));
 
   const controls = el("div");
   controls.className = "group-controls";
@@ -673,84 +642,122 @@ function renderGroupedResults() {
   tabBar.setAttribute("role", "tablist");
   controls.appendChild(tabBar);
 
-  const sliderRow = el("p");
-  sliderRow.className = "slider-row";
-  const labelEl = el("label", "Cutoff confidence: ");
-  const slider = el("input");
-  slider.type = "range";
-  slider.min = "0";
-  slider.max = "1";
-  slider.step = "0.01";
-  slider.value = String(cutoffConfidence);
-  const valueSpan = el("span", cutoffConfidence.toFixed(2));
-  labelEl.appendChild(slider);
-  labelEl.appendChild(document.createTextNode(" "));
-  labelEl.appendChild(valueSpan);
-  sliderRow.appendChild(labelEl);
-  controls.appendChild(sliderRow);
+  let valueSpan: HTMLSpanElement | null = null;
+  if (latestClassification) {
+    const sliderRow = el("p");
+    sliderRow.className = "slider-row";
+    const labelEl = el("label", "Cutoff confidence: ");
+    const slider = el("input");
+    slider.type = "range";
+    slider.min = "0";
+    slider.max = "1";
+    slider.step = "0.01";
+    slider.value = String(cutoffConfidence);
+    valueSpan = el("span", cutoffConfidence.toFixed(2));
+    labelEl.appendChild(slider);
+    labelEl.appendChild(document.createTextNode(" "));
+    labelEl.appendChild(valueSpan);
+    sliderRow.appendChild(labelEl);
+    controls.appendChild(sliderRow);
 
-  groupedSection.appendChild(controls);
+    slider.addEventListener("input", () => {
+      cutoffConfidence = Number(slider.value);
+      renderContent();
+    });
+  }
+
+  tasksSection.appendChild(controls);
 
   const panel = el("div");
   panel.setAttribute("role", "tabpanel");
-  groupedSection.appendChild(panel);
+  tasksSection.appendChild(panel);
 
-  const uncategorizedIndex = labels.length;
+  const renderContent = () => {
+    if (valueSpan) valueSpan.textContent = cutoffConfidence.toFixed(2);
 
-  const renderView = () => {
-    valueSpan.textContent = cutoffConfidence.toFixed(2);
+    type TabDef = { key: string; title: string; description: string };
+    const tabDefs: TabDef[] = [];
+    let groupEntries: Array<Array<{ task: TodoTask; taskIdx: number; fit: number }>> = [];
+    let uncategorized: Array<{ task: TodoTask; taskIdx: number; fit: number }> = [];
 
-    const matchedTaskIndices = new Set<number>();
-    const groupEntries = labels.map((_, labelIdx) => {
-      const entries = tasks
-        .map((task, taskIdx) => ({ task, taskIdx, fit: scores[taskIdx][labelIdx] }))
-        .filter((e) => e.fit >= cutoffConfidence)
+    if (latestClassification) {
+      const { labels, tasks, scores } = latestClassification;
+      const matchedTaskIndices = new Set<number>();
+
+      groupEntries = labels.map((_, labelIdx) => {
+        const entries = tasks
+          .map((task, taskIdx) => ({ task, taskIdx, fit: scores[taskIdx][labelIdx] }))
+          .filter((e) => e.fit >= cutoffConfidence)
+          .sort((a, b) => b.fit - a.fit);
+        for (const e of entries) matchedTaskIndices.add(e.taskIdx);
+        return entries;
+      });
+
+      uncategorized = tasks
+        .map((task, taskIdx) => ({
+          task,
+          taskIdx,
+          fit: Math.max(...scores[taskIdx]),
+        }))
+        .filter((e) => !matchedTaskIndices.has(e.taskIdx))
         .sort((a, b) => b.fit - a.fit);
-      for (const e of entries) matchedTaskIndices.add(e.taskIdx);
-      return entries;
-    });
 
-    const uncategorized = tasks
-      .map((task, taskIdx) => ({
-        task,
-        taskIdx,
-        fit: Math.max(...scores[taskIdx]),
-      }))
-      .filter((e) => !matchedTaskIndices.has(e.taskIdx))
-      .sort((a, b) => b.fit - a.fit);
+      labels.forEach((lbl, idx) => {
+        tabDefs.push({
+          key: `label_${idx}`,
+          title: `${lbl.name} (${groupEntries[idx].length})`,
+          description: lbl.description,
+        });
+      });
 
-    // Render tabs (hover title shows label definition)
-    tabBar.textContent = "";
-    const tabDefs = [
-      ...labels.map((lbl, idx) => ({
-        idx,
-        title: `${lbl.name} (${groupEntries[idx].length})`,
-        description: lbl.description,
-      })),
-      {
-        idx: uncategorizedIndex,
+      tabDefs.push({
+        key: "uncategorized",
         title: `Uncategorized (${uncategorized.length})`,
         description: "Items whose highest fit across all labels is below the cutoff.",
-      },
-    ];
+      });
+    }
 
+    tabDefs.push({
+      key: "all",
+      title: `All (${loadedTasks.length})`,
+      description: "All open items in this list (ungrouped).",
+    });
+
+    if (!tabDefs.some((t) => t.key === selectedTabKey)) {
+      selectedTabKey = "all";
+    }
+
+    tabBar.textContent = "";
     for (const tab of tabDefs) {
       const btn = el("button", tab.title);
       btn.type = "button";
       btn.title = tab.description;
       btn.setAttribute("role", "tab");
-      btn.setAttribute("aria-selected", String(selectedGroupIndex === tab.idx));
+      btn.setAttribute("aria-selected", String(selectedTabKey === tab.key));
       btn.addEventListener("click", () => {
-        selectedGroupIndex = tab.idx;
-        renderView();
+        selectedTabKey = tab.key;
+        renderContent();
       });
       tabBar.appendChild(btn);
     }
 
-    // Render active tab panel (no repeated heading/definition)
     panel.textContent = "";
-    const isUncategorized = selectedGroupIndex === uncategorizedIndex;
-    const entries = isUncategorized ? uncategorized : groupEntries[selectedGroupIndex];
+
+    if (selectedTabKey === "all") {
+      if (loadedTasks.length === 0) {
+        panel.appendChild(el("p", "(No open items.)"));
+      } else {
+        const ol = el("ol");
+        ol.className = "task-list";
+        loadedTasks.forEach((task, idx) => ol.appendChild(renderTask(task, idx + 1)));
+        panel.appendChild(ol);
+      }
+      return;
+    }
+
+    const isUncategorized = selectedTabKey === "uncategorized";
+    const labelIdx = isUncategorized ? -1 : Number(selectedTabKey.replace("label_", ""));
+    const entries = isUncategorized ? uncategorized : groupEntries[labelIdx] ?? [];
 
     if (entries.length === 0) {
       panel.appendChild(el("p", "(No items.)"));
@@ -758,22 +765,14 @@ function renderGroupedResults() {
       const ol = el("ol");
       ol.className = "task-list";
       entries.forEach((e, idx) => {
-        const allFits = Object.fromEntries(
-          labels.map((l, i) => [l.name, Number(scores[e.taskIdx][i].toFixed(4))])
-        );
         const scoreLabel = isUncategorized ? `max ${e.fit.toFixed(2)}` : e.fit.toFixed(2);
-        ol.appendChild(renderTask(e.task, idx + 1, scoreLabel, allFits));
+        ol.appendChild(renderTask(e.task, idx + 1, scoreLabel));
       });
       panel.appendChild(ol);
     }
   };
 
-  slider.addEventListener("input", () => {
-    cutoffConfidence = Number(slider.value);
-    renderView();
-  });
-
-  renderView();
+  renderContent();
 }
 
 async function fetchOpenItems(list: TodoList) {
@@ -781,14 +780,13 @@ async function fetchOpenItems(list: TodoList) {
   activeAbort = new AbortController();
   const { signal } = activeAbort;
 
-  errorEl.textContent = "";
-  groupedSection.textContent = "";
-  itemsSection.textContent = "";
+  tasksSection.textContent = "";
   loadedList = null;
   loadedTasks = [];
   latestClassification = null;
-  updateClassifyBtn();
-  statusEl.textContent = `Fetching open items for "${list.displayName}"...`;
+  selectedTabKey = "all";
+  updateControlsUI();
+  log(`Fetch: loading open items for "${list.displayName}"...`);
 
   try {
     const listId = encodeURIComponent(list.id);
@@ -823,14 +821,12 @@ async function fetchOpenItems(list: TodoList) {
 
     loadedList = list;
     loadedTasks = tasks;
-    updateClassifyBtn();
-    renderRawItemsList();
-
-    statusEl.textContent = `Fetched ${tasks.length} open item(s) from "${list.displayName}".`;
+    updateControlsUI();
+    renderTasksView();
+    log(`Fetch: loaded ${tasks.length} open item(s) from "${list.displayName}".`);
   } catch (err) {
     if ((err as Error).name !== "AbortError") {
-      statusEl.textContent = "Failed.";
-      showError(err);
+      logError("fetch items", err);
     }
   }
 }
@@ -839,15 +835,15 @@ async function fetchLists() {
   activeAbort?.abort();
   activeAbort = new AbortController();
 
-  errorEl.textContent = "";
-  listsSection.textContent = "";
-  groupedSection.textContent = "";
-  itemsSection.textContent = "";
+  allLists = [];
+  listSelect.textContent = "";
+  tasksSection.textContent = "";
   loadedList = null;
   loadedTasks = [];
   latestClassification = null;
-  updateClassifyBtn();
-  statusEl.textContent = "Fetching To Do lists...";
+  selectedTabKey = "all";
+  updateControlsUI();
+  log("Fetch: loading To Do lists...");
 
   try {
     const lists = await fetchAllPages<TodoList>(
@@ -855,48 +851,26 @@ async function fetchLists() {
       activeAbort.signal
     );
 
-    listsSection.appendChild(el("hr"));
-
-    const selectRow = el("p");
-    const selectLabel = el("label", "To Do List: ");
-    const select = el("select");
+    allLists = lists;
     lists.forEach((list, idx) => {
       const opt = el("option", list.displayName);
       opt.value = String(idx);
-      select.appendChild(opt);
+      listSelect.appendChild(opt);
     });
-    selectLabel.appendChild(select);
-    selectRow.appendChild(selectLabel);
-    listsSection.appendChild(selectRow);
-
-    const actionRow = el("p");
-    const btn = el("button", "Classify");
-    btn.type = "button";
-    btn.addEventListener("click", classifyLoadedTasks);
-    classifyBtn = btn;
-    updateClassifyBtn();
-    actionRow.appendChild(btn);
-    listsSection.appendChild(actionRow);
-
-    select.addEventListener("change", () => {
-      const chosen = lists[Number(select.value)];
-      if (chosen) fetchOpenItems(chosen);
-    });
+    updateControlsUI();
+    log(`Fetch: found ${lists.length} list(s).`);
 
     if (lists.length > 0) {
       const defaultIdx = Math.max(
         0,
         lists.findIndex((l) => l.wellknownListName === "defaultList")
       );
-      select.value = String(defaultIdx);
+      listSelect.value = String(defaultIdx);
       await fetchOpenItems(lists[defaultIdx]);
-    } else {
-      statusEl.textContent = "No To Do lists found.";
     }
   } catch (err) {
     if ((err as Error).name !== "AbortError") {
-      statusEl.textContent = "Failed.";
-      showError(err);
+      logError("fetch lists", err);
     }
   }
 }
@@ -918,30 +892,38 @@ geminiKeyInput.addEventListener("input", () => {
   } catch {
     // Ignore storage errors
   }
-  updateClassifyBtn();
+  updateControlsUI();
 });
 
-signInBtn.addEventListener("click", signIn);
-signOutBtn.addEventListener("click", () => {
-  activeAbort?.abort();
-  saveTokens(null);
-  sessionStorage.removeItem(PKCE_KEY);
-  listsSection.textContent = "";
-  groupedSection.textContent = "";
-  itemsSection.textContent = "";
-  classifyBtn = null;
-  loadedList = null;
-  loadedTasks = [];
-  latestClassification = null;
-  errorEl.textContent = "";
-  statusEl.textContent = "Signed out.";
-  updateAuthUI();
+reloadBtn.addEventListener("click", () => {
+  if (loadedList) fetchOpenItems(loadedList);
+  else fetchLists();
 });
-fetchListsBtn.addEventListener("click", fetchLists);
 
-updateAuthUI();
+listSelect.addEventListener("change", () => {
+  const chosen = allLists[Number(listSelect.value)];
+  if (chosen) fetchOpenItems(chosen);
+});
+
+classifyBtn.addEventListener("click", classifyLoadedTasks);
+
+authBtn.addEventListener("click", () => {
+  if (loadTokens()?.accessToken) signOut();
+  else signIn();
+});
+
+updateControlsUI();
 handleOAuthCallback().then((signedInFromRedirect) => {
-  if (signedInFromRedirect || loadTokens()?.accessToken) {
+  const tokens = loadTokens();
+  if (signedInFromRedirect || tokens?.accessToken) {
+    if (!signedInFromRedirect && tokens) {
+      const scopeInfo = tokens.scope ?? "unknown";
+      log(
+        `Auth: restored session (expires ${new Date(tokens.expiresAt).toLocaleTimeString()}, scopes: ${scopeInfo}).`
+      );
+    }
     fetchLists();
+  } else {
+    log("Auth: not signed in.");
   }
 });
