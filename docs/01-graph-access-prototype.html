@@ -1,0 +1,659 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Microsoft Graph To Do Prototype (OAuth PKCE)</title>
+  </head>
+  <body>
+    <h1>Microsoft Graph To Do Prototype</h1>
+
+    <details>
+      <summary>OAuth Config</summary>
+      <p>
+        <label for="clientIdInput">Client ID:</label><br />
+        <input id="clientIdInput" type="text" size="45" value="321d01ed-8253-4ba6-bb94-4e9902b4b698" />
+      </p>
+      <p>
+        <label for="authoritySelect">Authority:</label><br />
+        <select id="authoritySelect">
+          <option value="consumers" selected>consumers (Personal Microsoft accounts)</option>
+          <option value="common">common (Work/school + personal accounts)</option>
+          <option value="5cb683e5-07d4-4006-9622-b734b1f61ca3">
+            5cb683e5-07d4-4006-9622-b734b1f61ca3 (Tenant only)
+          </option>
+        </select>
+      </p>
+      <p>
+        <label for="redirectUriInput">Redirect URI (must match Entra ID SPA Redirect URI):</label><br />
+        <input id="redirectUriInput" type="text" size="65" />
+      </p>
+      <p>
+        <label for="scopesInput">Scopes:</label><br />
+        <input id="scopesInput" type="text" size="45" value="Tasks.Read offline_access User.Read" />
+      </p>
+    </details>
+
+    <p>
+      <button id="signInBtn" type="button">Sign in with Microsoft</button>
+      <button id="signOutBtn" type="button" disabled>Sign out</button>
+      <button id="fetchListsBtn" type="button" disabled>Fetch Lists</button>
+    </p>
+
+    <p id="authStatus">Not signed in.</p>
+    <p id="status">Idle.</p>
+    <div id="error" role="alert"></div>
+
+    <div id="listsSection"></div>
+    <div id="itemsSection"></div>
+
+    <script>
+      const GRAPH_BASE = "https://graph.microsoft.com/v1.0";
+      const TOKEN_STORAGE_KEY = "ms_graph_oauth_tokens";
+      const CONFIG_STORAGE_KEY = "ms_graph_oauth_config";
+      const PKCE_STORAGE_KEY = "ms_graph_oauth_pkce";
+
+      const clientIdInput = document.getElementById("clientIdInput");
+      const authoritySelect = document.getElementById("authoritySelect");
+      const redirectUriInput = document.getElementById("redirectUriInput");
+      const scopesInput = document.getElementById("scopesInput");
+      const signInBtn = document.getElementById("signInBtn");
+      const signOutBtn = document.getElementById("signOutBtn");
+      const fetchListsBtn = document.getElementById("fetchListsBtn");
+      const authStatusEl = document.getElementById("authStatus");
+      const statusEl = document.getElementById("status");
+      const errorEl = document.getElementById("error");
+      const listsSection = document.getElementById("listsSection");
+      const itemsSection = document.getElementById("itemsSection");
+
+      let currentAbortController = null;
+
+      // Default redirect URI to current page URL (without query/hash)
+      redirectUriInput.value = window.location.origin + window.location.pathname;
+
+      function loadSavedConfig() {
+        try {
+          const raw = localStorage.getItem(CONFIG_STORAGE_KEY);
+          if (!raw) return;
+          const cfg = JSON.parse(raw);
+          if (cfg.clientId) clientIdInput.value = cfg.clientId;
+          if (cfg.authority) authoritySelect.value = cfg.authority;
+          if (cfg.redirectUri) redirectUriInput.value = cfg.redirectUri;
+          if (cfg.scopes) scopesInput.value = cfg.scopes;
+        } catch {
+          // Ignore storage errors
+        }
+      }
+
+      function getConfig() {
+        return {
+          clientId: clientIdInput.value.trim(),
+          authority: authoritySelect.value.trim(),
+          redirectUri: redirectUriInput.value.trim(),
+          scopes: scopesInput.value.trim(),
+        };
+      }
+
+      function saveConfig() {
+        try {
+          localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(getConfig()));
+        } catch {
+          // Ignore storage errors
+        }
+      }
+
+      for (const el of [clientIdInput, authoritySelect, redirectUriInput, scopesInput]) {
+        el.addEventListener("change", saveConfig);
+      }
+
+      function loadTokens() {
+        try {
+          const raw = localStorage.getItem(TOKEN_STORAGE_KEY);
+          return raw ? JSON.parse(raw) : null;
+        } catch {
+          return null;
+        }
+      }
+
+      function saveTokens(tokens) {
+        try {
+          if (tokens) localStorage.setItem(TOKEN_STORAGE_KEY, JSON.stringify(tokens));
+          else localStorage.removeItem(TOKEN_STORAGE_KEY);
+        } catch {
+          // Ignore storage errors
+        }
+      }
+
+      function createTextElement(tag, text) {
+        const el = document.createElement(tag);
+        el.textContent = text;
+        return el;
+      }
+
+      function formatDateTimeZone(dtz) {
+        if (!dtz) return null;
+        return dtz.timeZone ? `${dtz.dateTime} (${dtz.timeZone})` : dtz.dateTime;
+      }
+
+      function showError(err) {
+        errorEl.textContent = "";
+        errorEl.appendChild(createTextElement("strong", `Error: ${err.message}`));
+        if (err.payload) {
+          errorEl.appendChild(createTextElement("pre", JSON.stringify(err.payload, null, 2)));
+        }
+      }
+
+      function updateAuthUI() {
+        const tokens = loadTokens();
+        if (tokens && tokens.accessToken) {
+          const expStr = tokens.expiresAt ? new Date(tokens.expiresAt).toLocaleTimeString() : "unknown";
+          const refreshNote = tokens.refreshToken ? "refresh token stored" : "no refresh token";
+          authStatusEl.textContent = `Signed in (authority=${tokens.authority}, expires=${expStr}, ${refreshNote}).`;
+          signOutBtn.disabled = false;
+          fetchListsBtn.disabled = false;
+        } else {
+          authStatusEl.textContent = "Not signed in.";
+          signOutBtn.disabled = true;
+          fetchListsBtn.disabled = true;
+        }
+      }
+
+      // --- OAuth 2.0 Authorization Code + PKCE helpers ---
+
+      function base64UrlEncode(bytes) {
+        let binary = "";
+        for (const b of bytes) binary += String.fromCharCode(b);
+        return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      }
+
+      function randomBase64Url(byteLength = 32) {
+        const bytes = new Uint8Array(byteLength);
+        crypto.getRandomValues(bytes);
+        return base64UrlEncode(bytes);
+      }
+
+      async function sha256Base64Url(input) {
+        const data = new TextEncoder().encode(input);
+        const hash = await crypto.subtle.digest("SHA-256", data);
+        return base64UrlEncode(new Uint8Array(hash));
+      }
+
+      async function startSignIn() {
+        errorEl.textContent = "";
+        const cfg = getConfig();
+        if (!cfg.clientId || !cfg.redirectUri) {
+          showError(new Error("Client ID and Redirect URI are required."));
+          return;
+        }
+        if (!window.crypto?.subtle) {
+          showError(
+            new Error(
+              "Web Crypto API (crypto.subtle) is unavailable. Open this page via http://localhost (e.g. npm run dev) instead of file://."
+            )
+          );
+          return;
+        }
+
+        saveConfig();
+        const codeVerifier = randomBase64Url(64);
+        const codeChallenge = await sha256Base64Url(codeVerifier);
+        const state = randomBase64Url(16);
+
+        sessionStorage.setItem(
+          PKCE_STORAGE_KEY,
+          JSON.stringify({ codeVerifier, state, ...cfg })
+        );
+
+        const params = new URLSearchParams({
+          client_id: cfg.clientId,
+          response_type: "code",
+          redirect_uri: cfg.redirectUri,
+          response_mode: "query",
+          scope: cfg.scopes,
+          state,
+          code_challenge: codeChallenge,
+          code_challenge_method: "S256",
+        });
+
+        window.location.href = `https://login.microsoftonline.com/${encodeURIComponent(cfg.authority)}/oauth2/v2.0/authorize?${params.toString()}`;
+      }
+
+      async function requestTokenEndpoint(authority, formParams) {
+        const url = `https://login.microsoftonline.com/${encodeURIComponent(authority)}/oauth2/v2.0/token`;
+        const res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams(formParams).toString(),
+        });
+
+        const text = await res.text();
+        let json = null;
+        try {
+          json = text ? JSON.parse(text) : null;
+        } catch {
+          json = { raw: text };
+        }
+
+        if (!res.ok) {
+          const msg = json?.error_description || json?.error || text || `HTTP ${res.status}`;
+          const err = new Error(msg);
+          err.payload = json;
+          throw err;
+        }
+
+        return json;
+      }
+
+      async function handleOAuthRedirectIfPresent() {
+        const params = new URLSearchParams(window.location.search);
+        const oauthError = params.get("error");
+        const code = params.get("code");
+        const returnedState = params.get("state");
+
+        if (!oauthError && !code) return false;
+
+        // Clean OAuth parameters from address bar
+        window.history.replaceState({}, document.title, window.location.pathname);
+
+        if (oauthError) {
+          const desc = params.get("error_description") || oauthError;
+          showError(new Error(`${oauthError}: ${desc}`));
+          statusEl.textContent = "Sign-in failed.";
+          return false;
+        }
+
+        const pkceRaw = sessionStorage.getItem(PKCE_STORAGE_KEY);
+        sessionStorage.removeItem(PKCE_STORAGE_KEY);
+        if (!pkceRaw) {
+          showError(new Error("Missing PKCE session state. Please click Sign in again."));
+          return false;
+        }
+
+        const pkce = JSON.parse(pkceRaw);
+        if (pkce.state !== returnedState) {
+          showError(new Error("OAuth state mismatch. Please click Sign in again."));
+          return false;
+        }
+
+        statusEl.textContent = "Exchanging authorization code for tokens...";
+        try {
+          const tokenData = await requestTokenEndpoint(pkce.authority, {
+            client_id: pkce.clientId,
+            grant_type: "authorization_code",
+            code,
+            redirect_uri: pkce.redirectUri,
+            code_verifier: pkce.codeVerifier,
+            scope: pkce.scopes,
+          });
+
+          saveTokens({
+            accessToken: tokenData.access_token,
+            refreshToken: tokenData.refresh_token || null,
+            expiresAt: Date.now() + (Number(tokenData.expires_in) || 3600) * 1000,
+            scope: tokenData.scope || pkce.scopes,
+            authority: pkce.authority,
+            clientId: pkce.clientId,
+          });
+          updateAuthUI();
+          statusEl.textContent = "Signed in.";
+          return true;
+        } catch (err) {
+          statusEl.textContent = "Token exchange failed.";
+          showError(err);
+          return false;
+        }
+      }
+
+      async function refreshAccessToken(tokens) {
+        if (!tokens?.refreshToken) {
+          throw new Error("Access token expired and no refresh token is available. Please sign in again.");
+        }
+        statusEl.textContent = "Refreshing access token...";
+        const tokenData = await requestTokenEndpoint(tokens.authority, {
+          client_id: tokens.clientId,
+          grant_type: "refresh_token",
+          refresh_token: tokens.refreshToken,
+          scope: tokens.scope || getConfig().scopes,
+        });
+
+        const updated = {
+          ...tokens,
+          accessToken: tokenData.access_token,
+          refreshToken: tokenData.refresh_token || tokens.refreshToken,
+          expiresAt: Date.now() + (Number(tokenData.expires_in) || 3600) * 1000,
+          scope: tokenData.scope || tokens.scope,
+        };
+        saveTokens(updated);
+        updateAuthUI();
+        return updated.accessToken;
+      }
+
+      async function getValidAccessToken(forceRefresh = false) {
+        const tokens = loadTokens();
+        if (!tokens?.accessToken) {
+          throw new Error("Not signed in. Click 'Sign in with Microsoft' first.");
+        }
+        const isExpiringSoon = tokens.expiresAt && Date.now() > tokens.expiresAt - 60_000;
+        if (forceRefresh || isExpiringSoon) {
+          return await refreshAccessToken(tokens);
+        }
+        return tokens.accessToken;
+      }
+
+      // --- Microsoft Graph API helpers ---
+
+      function sleep(ms, signal) {
+        return new Promise((resolve, reject) => {
+          const id = setTimeout(resolve, ms);
+          if (signal) {
+            signal.addEventListener(
+              "abort",
+              () => {
+                clearTimeout(id);
+                reject(new DOMException("Aborted", "AbortError"));
+              },
+              { once: true }
+            );
+          }
+        });
+      }
+
+      async function graphGetJson(url, signal) {
+        let token = await getValidAccessToken(false);
+        let refreshedAfter401 = false;
+
+        for (let attempt = 0; attempt < 5; attempt++) {
+          const res = await fetch(url, {
+            headers: { Authorization: `Bearer ${token}` },
+            signal,
+          });
+
+          if (res.status === 401 && !refreshedAfter401 && loadTokens()?.refreshToken) {
+            refreshedAfter401 = true;
+            token = await getValidAccessToken(true);
+            continue;
+          }
+
+          if (res.status === 429 || res.status === 503 || res.status === 504) {
+            const retryAfter = Number(res.headers.get("Retry-After")) || 2 * (attempt + 1);
+            statusEl.textContent = `Rate limited (${res.status}). Retrying in ${retryAfter}s...`;
+            await sleep(retryAfter * 1000, signal);
+            continue;
+          }
+
+          const text = await res.text();
+          let json = null;
+          try {
+            json = text ? JSON.parse(text) : null;
+          } catch {
+            json = { raw: text };
+          }
+
+          if (!res.ok) {
+            const msg = json?.error?.message || text || `HTTP ${res.status}`;
+            const code = json?.error?.code || String(res.status);
+            const err = new Error(`${code}: ${msg}`);
+            err.payload = json;
+            throw err;
+          }
+
+          return json;
+        }
+        throw new Error("Exceeded retry limit for " + url);
+      }
+
+      async function fetchAllPages(initialUrl, signal, onPage) {
+        const items = [];
+        let nextUrl = initialUrl;
+        let page = 0;
+
+        while (nextUrl) {
+          page++;
+          const data = await graphGetJson(nextUrl, signal);
+          if (Array.isArray(data.value)) {
+            items.push(...data.value);
+          }
+          if (onPage) onPage(page, items.length);
+          nextUrl = data["@odata.nextLink"] || null;
+        }
+
+        return items;
+      }
+
+      // --- Rendering ---
+
+      function buildTaskElement(task) {
+        const li = document.createElement("li");
+        li.appendChild(createTextElement("strong", task.title || "(untitled)"));
+
+        const meta = [`status: ${task.status}`, `importance: ${task.importance}`];
+        if (task.dueDateTime) meta.push(`due: ${formatDateTimeZone(task.dueDateTime)}`);
+        if (task.startDateTime) meta.push(`start: ${formatDateTimeZone(task.startDateTime)}`);
+        if (task.reminderDateTime) {
+          meta.push(`reminder: ${formatDateTimeZone(task.reminderDateTime)} (on=${task.isReminderOn})`);
+        }
+        if (task.recurrence) meta.push(`recurrence: ${JSON.stringify(task.recurrence)}`);
+        if (Array.isArray(task.categories) && task.categories.length > 0) {
+          meta.push(`categories: ${task.categories.join(", ")}`);
+        }
+        if (task.createdDateTime) meta.push(`created: ${task.createdDateTime}`);
+        if (task.lastModifiedDateTime) meta.push(`modified: ${task.lastModifiedDateTime}`);
+        li.appendChild(createTextElement("div", meta.join(" | ")));
+
+        const bodyText = task.body?.content?.trim();
+        if (bodyText) {
+          li.appendChild(createTextElement("pre", bodyText));
+        }
+
+        if (Array.isArray(task.checklistItems) && task.checklistItems.length > 0) {
+          li.appendChild(createTextElement("div", `Checklist items (${task.checklistItems.length}):`));
+          const ul = document.createElement("ul");
+          for (const item of task.checklistItems) {
+            ul.appendChild(
+              createTextElement("li", `${item.isChecked ? "[x]" : "[ ]"} ${item.displayName}`)
+            );
+          }
+          li.appendChild(ul);
+        }
+
+        if (Array.isArray(task.linkedResources) && task.linkedResources.length > 0) {
+          li.appendChild(
+            createTextElement("div", `Linked resources (${task.linkedResources.length}):`)
+          );
+          const ul = document.createElement("ul");
+          for (const lr of task.linkedResources) {
+            const parts = [lr.applicationName, lr.displayName, lr.webUrl, lr.externalId].filter(
+              Boolean
+            );
+            ul.appendChild(createTextElement("li", parts.join(" — ")));
+          }
+          li.appendChild(ul);
+        }
+
+        if (Array.isArray(task.attachments) && task.attachments.length > 0) {
+          li.appendChild(createTextElement("div", `Attachments (${task.attachments.length}):`));
+          const ul = document.createElement("ul");
+          for (const att of task.attachments) {
+            const info = [
+              att.name || "(unnamed)",
+              att.contentType || att["@odata.type"] || "",
+              att.size != null ? `${att.size} bytes` : "",
+            ]
+              .filter(Boolean)
+              .join(" | ");
+            ul.appendChild(createTextElement("li", info));
+          }
+          li.appendChild(ul);
+        } else if (task.attachmentsError) {
+          li.appendChild(createTextElement("div", `Attachments error: ${task.attachmentsError}`));
+        }
+
+        const rawDetails = document.createElement("details");
+        rawDetails.appendChild(createTextElement("summary", "Raw JSON"));
+        rawDetails.addEventListener("toggle", () => {
+          if (rawDetails.open && !rawDetails.dataset.populated) {
+            rawDetails.dataset.populated = "1";
+            rawDetails.appendChild(createTextElement("pre", JSON.stringify(task, null, 2)));
+          }
+        });
+        li.appendChild(rawDetails);
+
+        return li;
+      }
+
+      async function fetchOpenItemsForList(list) {
+        if (currentAbortController) currentAbortController.abort();
+        currentAbortController = new AbortController();
+        const signal = currentAbortController.signal;
+
+        errorEl.textContent = "";
+        itemsSection.textContent = "";
+        statusEl.textContent = `Fetching open items for "${list.displayName}"...`;
+
+        try {
+          const encodedListId = encodeURIComponent(list.id);
+          const filter = encodeURIComponent("status ne 'completed'");
+          const url = `${GRAPH_BASE}/me/todo/lists/${encodedListId}/tasks?$filter=${filter}&$top=1000&$expand=checklistItems,linkedResources`;
+
+          const tasks = await fetchAllPages(url, signal, (page, count) => {
+            statusEl.textContent = `Fetching open items for "${list.displayName}" (page ${page}, ${count} items so far)...`;
+          });
+
+          for (const task of tasks) {
+            if (task["checklistItems@odata.nextLink"]) {
+              const extra = await fetchAllPages(task["checklistItems@odata.nextLink"], signal);
+              task.checklistItems = [...(task.checklistItems || []), ...extra];
+            }
+            if (task["linkedResources@odata.nextLink"]) {
+              const extra = await fetchAllPages(task["linkedResources@odata.nextLink"], signal);
+              task.linkedResources = [...(task.linkedResources || []), ...extra];
+            }
+            if (task.hasAttachments) {
+              statusEl.textContent = `Fetching attachments for "${task.title}"...`;
+              try {
+                const attUrl = `${GRAPH_BASE}/me/todo/lists/${encodedListId}/tasks/${encodeURIComponent(task.id)}/attachments`;
+                task.attachments = await fetchAllPages(attUrl, signal);
+              } catch (err) {
+                if (err.name === "AbortError") throw err;
+                task.attachments = [];
+                task.attachmentsError = err.message;
+              }
+            }
+          }
+
+          itemsSection.appendChild(document.createElement("hr"));
+          itemsSection.appendChild(
+            createTextElement("h2", `${list.displayName} — ${tasks.length} open item(s)`)
+          );
+
+          const listJsonDetails = document.createElement("details");
+          listJsonDetails.appendChild(createTextElement("summary", "List Raw JSON"));
+          listJsonDetails.appendChild(createTextElement("pre", JSON.stringify(list, null, 2)));
+          itemsSection.appendChild(listJsonDetails);
+
+          if (tasks.length === 0) {
+            itemsSection.appendChild(createTextElement("p", "(No open items in this list.)"));
+          } else {
+            const ol = document.createElement("ol");
+            const frag = document.createDocumentFragment();
+            for (const task of tasks) {
+              frag.appendChild(buildTaskElement(task));
+            }
+            ol.appendChild(frag);
+            itemsSection.appendChild(ol);
+          }
+
+          statusEl.textContent = `Done. Fetched ${tasks.length} open item(s) from "${list.displayName}".`;
+        } catch (err) {
+          if (err.name !== "AbortError") {
+            statusEl.textContent = "Failed.";
+            showError(err);
+          }
+        }
+      }
+
+      function renderLists(lists) {
+        listsSection.textContent = "";
+        listsSection.appendChild(document.createElement("hr"));
+        listsSection.appendChild(createTextElement("h2", `To Do Lists (${lists.length})`));
+
+        if (lists.length === 0) {
+          listsSection.appendChild(createTextElement("p", "(No lists found.)"));
+          return;
+        }
+
+        const ul = document.createElement("ul");
+        for (const list of lists) {
+          const li = document.createElement("li");
+          const btn = createTextElement("button", "Fetch Open Items");
+          btn.type = "button";
+          btn.addEventListener("click", () => fetchOpenItemsForList(list));
+          li.appendChild(btn);
+          li.appendChild(
+            document.createTextNode(
+              ` ${list.displayName} [wellknown=${list.wellknownListName || "none"}, owner=${list.isOwner}, shared=${list.isShared}]`
+            )
+          );
+          ul.appendChild(li);
+        }
+        listsSection.appendChild(ul);
+      }
+
+      async function fetchLists() {
+        if (currentAbortController) currentAbortController.abort();
+        currentAbortController = new AbortController();
+        const signal = currentAbortController.signal;
+
+        fetchListsBtn.disabled = true;
+        errorEl.textContent = "";
+        listsSection.textContent = "";
+        itemsSection.textContent = "";
+        statusEl.textContent = "Fetching To Do lists...";
+
+        try {
+          const lists = await fetchAllPages(
+            `${GRAPH_BASE}/me/todo/lists?$top=100`,
+            signal,
+            (page, count) => {
+              statusEl.textContent = `Fetching To Do lists (page ${page}, ${count} lists so far)...`;
+            }
+          );
+          renderLists(lists);
+          statusEl.textContent = `Found ${lists.length} list(s). Select a list to fetch its open items.`;
+        } catch (err) {
+          if (err.name !== "AbortError") {
+            statusEl.textContent = "Failed.";
+            showError(err);
+          }
+        } finally {
+          updateAuthUI();
+        }
+      }
+
+      signInBtn.addEventListener("click", startSignIn);
+
+      signOutBtn.addEventListener("click", () => {
+        if (currentAbortController) currentAbortController.abort();
+        saveTokens(null);
+        sessionStorage.removeItem(PKCE_STORAGE_KEY);
+        listsSection.textContent = "";
+        itemsSection.textContent = "";
+        errorEl.textContent = "";
+        statusEl.textContent = "Signed out.";
+        updateAuthUI();
+      });
+
+      fetchListsBtn.addEventListener("click", fetchLists);
+
+      // Initialize
+      (async () => {
+        loadSavedConfig();
+        updateAuthUI();
+        const signedInNow = await handleOAuthRedirectIfPresent();
+        if (signedInNow) {
+          await fetchLists();
+        }
+      })();
+    </script>
+  </body>
+</html>

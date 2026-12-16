@@ -1,0 +1,26 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+.group-controls {
+  position: sticky;
+  top: 0;
+  background: white;
+  padding: 8px 0;
+  border-bottom: 1px solid #ccc;
+}
+
+.tab-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tab-bar button[aria-selected="true"] {
+  font-weight: bold;
+  text-decoration: underline;
+}
