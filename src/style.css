@@ -4,6 +4,10 @@
 
 body {
   font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  line-height: 1.45;
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 16px;
 }
 
 .group-controls {
@@ -18,9 +22,102 @@ body {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+  margin-bottom: 8px;
 }
 
 .tab-bar button[aria-selected="true"] {
   font-weight: bold;
   text-decoration: underline;
+}
+
+.slider-row {
+  margin: 0;
+}
+
+.task-list {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.task-item {
+  border: 1px solid #ddd;
+  padding: 10px 12px;
+}
+
+.task-item.is-done {
+  opacity: 0.6;
+}
+
+.task-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.done-circle {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1.5px solid #555;
+  background: white;
+  color: white;
+  padding: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.done-circle:hover {
+  border-color: #111;
+}
+
+.task-item.is-done .done-circle {
+  background: #333;
+  border-color: #333;
+}
+
+.task-rank,
+.task-score,
+.task-time {
+  font-size: 0.85em;
+  color: #555;
+  font-variant-numeric: tabular-nums;
+}
+
+.task-title {
+  font-weight: 600;
+  flex: 1;
+  min-width: 200px;
+}
+
+.task-item.is-done .task-title {
+  text-decoration: line-through;
+}
+
+.task-checklist {
+  margin: 6px 0 0 28px;
+  padding: 0;
+}
+
+.task-notes {
+  margin: 6px 0 0 28px;
+  white-space: pre-wrap;
+  font-family: inherit;
+  font-size: 0.92em;
+  color: #333;
+}
+
+.task-raw {
+  margin: 6px 0 0 28px;
+  font-size: 0.85em;
+  color: #555;
 }
