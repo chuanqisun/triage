@@ -1,0 +1,4 @@
+1. **First principles over incremental patching:** Ask what structural root causes ("eigen solutions") generate whole classes of boilerplate, bugs, or runtime overhead — and be willing to boldly replace entire subsystems instead of layering workarounds.
+2. **Plans are loose; hypotheses are falsifiable:** Never treat an upfront audit as truth. Turn every suspected bottleneck or bloat claim into a measurable hypothesis, instrument the real built app before touching code, and pivot whenever evidence contradicts intuition.
+3. **Ruthless Marie Kondo trim pass:** Adding clean abstractions without deleting the old sprawl bloats the repo. Measure again mid-flight; if bundle size or LOC grew, run an explicit compression pass before finishing.
+4. **Honest quantitative reporting:** Always finish with a Before vs. After table — including falsified hypotheses and any metric that regressed or traded off.

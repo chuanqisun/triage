@@ -12,5 +12,9 @@
     "@types/node": "^26.6.12",
     "typescript": "~7.0.2",
     "vite": "^8.4.3"
+  },
+  "dependencies": {
+    "idb-keyval": "^6.3.0",
+    "lit-html": "^3.3.3"
   }
 }

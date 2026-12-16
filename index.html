@@ -6,44 +6,7 @@
     <title>Triage</title>
   </head>
   <body>
-    <header class="app-header">
-      <div class="header-left">
-        <button id="reloadBtn" type="button" disabled>Reload</button>
-        <select id="listSelect" aria-label="To Do List" disabled></select>
-        <input
-          id="geminiKeyInput"
-          name="gemini-api-key-no-autofill"
-          type="password"
-          size="28"
-          autocomplete="off"
-          autocorrect="off"
-          autocapitalize="off"
-          spellcheck="false"
-          data-1p-ignore="true"
-          data-lpignore="true"
-          data-bwignore="true"
-          data-form-type="other"
-          placeholder="Gemini API key"
-          aria-label="Gemini API key"
-        />
-        <button id="classifyBtn" type="button" disabled>Classify</button>
-      </div>
-      <div class="header-right">
-        <button id="authBtn" type="button">Sign in</button>
-      </div>
-    </header>
-
-    <main class="app-main">
-      <div id="tasksSection"></div>
-    </main>
-
-    <footer class="app-footer">
-      <details id="logDrawer">
-        <summary id="logSummary">Idle.</summary>
-        <pre id="logList" class="log-list"></pre>
-      </details>
-    </footer>
-
+    <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

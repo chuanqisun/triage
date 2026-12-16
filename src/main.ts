@@ -1,929 +1,542 @@
 import "./style.css";
+import { html, nothing, render } from "lit-html";
+import { get, set } from "idb-keyval";
+import { clearTokens, getStoredTokens, handleOAuthCallback, startSignIn } from "./auth.ts";
+import {
+  fetchOpenTasks,
+  fetchTodoLists,
+  patchChecklistItem,
+  patchTaskStatus,
+  proposeLabels,
+  scoreTasksAcrossLabels,
+  type ProposedLabel,
+  type TodoList,
+  type TodoTask,
+} from "./api.ts";
 
-const CLIENT_ID = "321d01ed-8253-4ba6-bb94-4e9902b4b698";
-const AUTHORITY = "consumers";
-const REDIRECT_URI = window.location.origin;
-const SCOPES = "Tasks.ReadWrite offline_access User.Read";
-const GRAPH_BASE = "https://graph.microsoft.com/v1.0";
-const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta";
-
-const TOKEN_KEY = "ms_graph_oauth_tokens";
-const PKCE_KEY = "ms_graph_oauth_pkce";
 const GEMINI_KEY_STORAGE = "gemini_api_key";
+const IDB_SELECTED_LIST = "triage:selectedListId";
+const idbListKey = (listId: string) => `triage:list:${listId}`;
+const URL_RE = /https?:\/\/[^\s<>"'`]+/gi;
+const TIME_UNITS: ReadonlyArray<[number, string]> = [
+  [31_536_000, "y"],
+  [2_592_000, "mo"],
+  [86_400, "d"],
+  [3_600, "h"],
+  [60, "m"],
+];
 
-interface StoredTokens {
-  accessToken: string;
-  refreshToken: string | null;
-  expiresAt: number;
-  scope?: string;
-}
-
-interface TodoList {
-  id: string;
-  displayName: string;
-  wellknownListName?: string;
-}
-
-interface ChecklistItem {
-  id: string;
-  displayName: string;
-  isChecked: boolean;
-}
-
-interface TodoTask {
-  id: string;
-  title?: string;
-  status?: string;
-  lastModifiedDateTime?: string;
-  hasAttachments?: boolean;
-  body?: { content?: string; contentType?: string };
-  checklistItems?: ChecklistItem[];
-  linkedResources?: unknown[];
-  attachments?: unknown[];
-  "checklistItems@odata.nextLink"?: string;
-  "linkedResources@odata.nextLink"?: string;
-}
-
-interface ODataPage<T> {
-  value?: T[];
-  "@odata.nextLink"?: string;
-}
-
-interface ProposedLabel {
-  name: string;
-  description: string;
-}
-
-interface ClassificationResult {
-  labels: ProposedLabel[];
+interface PersistedListState {
   tasks: TodoTask[];
-  /** scores[taskIndex][labelIndex] = calibrated probability in [0, 1] */
-  scores: number[][];
+  labels: ProposedLabel[];
+  scoresByTaskId: Record<string, number[]>;
+  cutoff: number;
+  selectedTab: string;
 }
 
-const reloadBtn = document.getElementById("reloadBtn") as HTMLButtonElement;
-const listSelect = document.getElementById("listSelect") as HTMLSelectElement;
-const geminiKeyInput = document.getElementById("geminiKeyInput") as HTMLInputElement;
-const classifyBtn = document.getElementById("classifyBtn") as HTMLButtonElement;
-const authBtn = document.getElementById("authBtn") as HTMLButtonElement;
-const tasksSection = document.getElementById("tasksSection") as HTMLDivElement;
-const logDrawer = document.getElementById("logDrawer") as HTMLDetailsElement;
-const logSummary = document.getElementById("logSummary") as HTMLElement;
-const logList = document.getElementById("logList") as HTMLPreElement;
-
-let activeAbort: AbortController | null = null;
-let allLists: TodoList[] = [];
-let loadedList: TodoList | null = null;
-let loadedTasks: TodoTask[] = [];
-let latestClassification: ClassificationResult | null = null;
-let cutoffConfidence = 0.5;
-let selectedTabKey = "all";
-const logEntries: string[] = [];
-
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  text?: string
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (text !== undefined) node.textContent = text;
-  return node;
+interface TabData {
+  key: string;
+  title: string;
+  description: string;
+  items: Array<{ task: TodoTask; score?: string }>;
 }
 
-function log(message: string) {
-  const ts = new Date().toLocaleTimeString([], { hour12: false });
-  const line = `[${ts}] ${message}`;
-  logEntries.push(line);
-  logSummary.textContent = line;
-  logList.textContent = logEntries.join("\n");
-  logList.scrollTop = logList.scrollHeight;
-}
-
-function logError(context: string, err: unknown) {
-  const message = err instanceof Error ? err.message : String(err);
-  log(`ERROR (${context}): ${message}`);
-}
-
-logDrawer.addEventListener("toggle", () => {
-  if (logDrawer.open) {
-    logList.scrollTop = logList.scrollHeight;
-  }
-});
-
-function loadTokens(): StoredTokens | null {
+const readStorage = (key: string) => {
   try {
-    const raw = localStorage.getItem(TOKEN_KEY);
-    return raw ? (JSON.parse(raw) as StoredTokens) : null;
+    return localStorage.getItem(key) ?? "";
   } catch {
-    return null;
+    return "";
   }
-}
+};
 
-function saveTokens(tokens: StoredTokens | null) {
-  if (tokens) localStorage.setItem(TOKEN_KEY, JSON.stringify(tokens));
-  else localStorage.removeItem(TOKEN_KEY);
-}
+const root = document.getElementById("app")!;
+let abort: AbortController | null = null;
+let persistTimer: number | null = null;
 
-function updateControlsUI() {
-  const signedIn = Boolean(loadTokens()?.accessToken);
-  authBtn.textContent = signedIn ? "Sign out" : "Sign in";
-  reloadBtn.disabled = !signedIn;
-  listSelect.disabled = !signedIn || allLists.length === 0;
-  classifyBtn.disabled = !signedIn || loadedTasks.length === 0 || !geminiKeyInput.value.trim();
-}
+const state = {
+  signedIn: Boolean(getStoredTokens()?.accessToken),
+  lists: [] as TodoList[],
+  selectedListIdx: 0,
+  tasks: [] as TodoTask[],
+  geminiKey: readStorage(GEMINI_KEY_STORAGE),
+  busy: false,
+  labels: [] as ProposedLabel[],
+  scoresByTaskId: {} as Record<string, number[]>,
+  cutoff: 0.5,
+  selectedTab: "all",
+  togglingIds: new Set<string>(),
+  logs: [] as string[],
+  progress: null as string | null,
+};
 
-// --- OAuth 2.0 PKCE ---
+const currentList = () => state.lists[state.selectedListIdx] ?? null;
+const hasScores = () =>
+  state.labels.length > 0 &&
+  state.tasks.some((t) => state.scoresByTaskId[t.id]?.length === state.labels.length);
 
-function base64Url(bytes: Uint8Array): string {
-  let str = "";
-  for (const b of bytes) str += String.fromCharCode(b);
-  return btoa(str).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
+// --- Persistence (idb-keyval) ---
 
-function randomString(byteLen = 32): string {
-  const bytes = new Uint8Array(byteLen);
-  crypto.getRandomValues(bytes);
-  return base64Url(bytes);
-}
-
-async function sha256Base64Url(input: string): Promise<string> {
-  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
-  return base64Url(new Uint8Array(hash));
-}
-
-async function postToken(params: Record<string, string>) {
-  const res = await fetch(`https://login.microsoftonline.com/${AUTHORITY}/oauth2/v2.0/token`, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams(params).toString(),
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(data.error_description || data.error || `HTTP ${res.status}`);
-  }
-  return data as {
-    access_token: string;
-    refresh_token?: string;
-    expires_in?: number;
-    scope?: string;
+function persistCurrentList() {
+  const list = currentList();
+  if (!list) return;
+  const snapshot: PersistedListState = {
+    tasks: state.tasks,
+    labels: state.labels,
+    scoresByTaskId: state.scoresByTaskId,
+    cutoff: state.cutoff,
+    selectedTab: state.selectedTab,
   };
+  void set(idbListKey(list.id), snapshot).catch(() => {});
 }
 
-async function signIn() {
-  log("Auth: redirecting to Microsoft sign-in...");
-  const verifier = randomString(64);
-  const challenge = await sha256Base64Url(verifier);
-  const state = randomString(16);
+function schedulePersist() {
+  if (persistTimer !== null) window.clearTimeout(persistTimer);
+  persistTimer = window.setTimeout(() => {
+    persistTimer = null;
+    persistCurrentList();
+  }, 150);
+}
 
-  sessionStorage.setItem(PKCE_KEY, JSON.stringify({ verifier, state }));
+function mergeTasks(cached: TodoTask[], fresh: TodoTask[]): TodoTask[] {
+  const freshById = new Map(fresh.map((t) => [t.id, t]));
+  const seen = new Set<string>();
+  const kept: TodoTask[] = [];
 
-  const params = new URLSearchParams({
-    client_id: CLIENT_ID,
-    response_type: "code",
-    redirect_uri: REDIRECT_URI,
-    response_mode: "query",
-    scope: SCOPES,
-    prompt: "consent",
-    state,
-    code_challenge: challenge,
-    code_challenge_method: "S256",
+  for (const old of cached) {
+    const updated = freshById.get(old.id);
+    if (updated) {
+      kept.push(updated);
+      seen.add(old.id);
+    } else if (old.status === "completed") {
+      // Keep items marked done in Triage across reloads
+      kept.push(old);
+      seen.add(old.id);
+    }
+  }
+
+  const added = fresh.filter((t) => !seen.has(t.id));
+  return [...added, ...kept];
+}
+
+// --- Derived Tabs (memoized) ---
+
+let tabsMemo: {
+  key: [ProposedLabel[], Record<string, number[]>, number, TodoTask[], boolean];
+  value: TabData[];
+} | null = null;
+
+function getTabs(): TabData[] {
+  if (
+    tabsMemo &&
+    tabsMemo.key[0] === state.labels &&
+    tabsMemo.key[1] === state.scoresByTaskId &&
+    tabsMemo.key[2] === state.cutoff &&
+    tabsMemo.key[3] === state.tasks &&
+    tabsMemo.key[4] === state.busy
+  ) {
+    return tabsMemo.value;
+  }
+
+  const tabs: TabData[] = [];
+  const { labels, tasks, scoresByTaskId, cutoff, busy } = state;
+
+  if (labels.length > 0) {
+    const scored = hasScores();
+    const matched = new Set<string>();
+
+    labels.forEach((lbl, li) => {
+      const items = scored
+        ? tasks
+            .map((task) => ({ task, fit: scoresByTaskId[task.id]?.[li] }))
+            .filter((e): e is { task: TodoTask; fit: number } => e.fit !== undefined && e.fit >= cutoff)
+            .sort((a, b) => b.fit - a.fit)
+        : [];
+      items.forEach((e) => matched.add(e.task.id));
+      tabs.push({
+        key: `label_${li}`,
+        title: `${lbl.name} (${items.length})`,
+        description: lbl.description,
+        items: items.map((e) => ({ task: e.task, score: e.fit.toFixed(2) })),
+      });
+    });
+
+    if (scored) {
+      const uncat = tasks
+        .filter((t) => {
+          if (matched.has(t.id)) return false;
+          // While sorting is streaming, only show tasks already scored below cutoff
+          if (busy) return scoresByTaskId[t.id]?.length === labels.length;
+          return true;
+        })
+        .map((task) => {
+          const s = scoresByTaskId[task.id];
+          const maxFit = s?.length === labels.length ? Math.max(...s) : -1;
+          return { task, maxFit };
+        })
+        .sort((a, b) => b.maxFit - a.maxFit);
+
+      tabs.push({
+        key: "uncategorized",
+        title: `Uncategorized (${uncat.length})`,
+        description: "Items whose highest fit across all labels is below the cutoff (or unscored).",
+        items: uncat.map((e) => ({
+          task: e.task,
+          score: e.maxFit >= 0 ? `max ${e.maxFit.toFixed(2)}` : "unscored",
+        })),
+      });
+    }
+  }
+
+  tabs.push({
+    key: "all",
+    title: `All (${tasks.length})`,
+    description: "All items in this list (ungrouped).",
+    items: tasks.map((task) => ({ task })),
   });
 
-  window.location.href = `https://login.microsoftonline.com/${AUTHORITY}/oauth2/v2.0/authorize?${params}`;
+  tabsMemo = { key: [labels, scoresByTaskId, cutoff, tasks, busy], value: tabs };
+  return tabs;
 }
 
-function signOut() {
-  activeAbort?.abort();
-  saveTokens(null);
-  sessionStorage.removeItem(PKCE_KEY);
-  allLists = [];
-  listSelect.textContent = "";
-  tasksSection.textContent = "";
-  loadedList = null;
-  loadedTasks = [];
-  latestClassification = null;
-  selectedTabKey = "all";
-  updateControlsUI();
+// --- Formatting & Render ---
+
+function relativeTime(iso?: string): string {
+  if (!iso) return "";
+  const sec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  if (Number.isNaN(sec)) return "";
+  for (const [unit, suffix] of TIME_UNITS) {
+    if (sec >= unit) return `${Math.floor(sec / unit)}${suffix}`;
+  }
+  return "now";
+}
+
+function linkify(text: string) {
+  const out: Array<string | ReturnType<typeof html>> = [];
+  let last = 0;
+  for (const match of text.matchAll(URL_RE)) {
+    const start = match.index!;
+    let url = match[0];
+    while (/[.,;:!?]$/.test(url)) url = url.slice(0, -1);
+    while (url.endsWith(")") && (url.match(/\(/g)?.length ?? 0) < (url.match(/\)/g)?.length ?? 0)) {
+      url = url.slice(0, -1);
+    }
+    if (start > last) out.push(text.slice(last, start));
+    out.push(html`<a href=${url} target="_blank" rel="noopener noreferrer">${url}</a>`);
+    last = start + url.length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out.length ? out : text;
+}
+
+function paint() {
+  render(appTemplate(), root);
+  const drawer = root.querySelector<HTMLDetailsElement>(".log-drawer");
+  const pre = root.querySelector<HTMLPreElement>(".log-list");
+  if (drawer?.open && pre) pre.scrollTop = pre.scrollHeight;
+}
+
+function log(msg: string) {
+  const ts = new Date().toLocaleTimeString([], { hour12: false });
+  state.progress = null;
+  state.logs.push(`[${ts}] ${msg}`);
+  paint();
+}
+
+const logError = (ctx: string, err: unknown) =>
+  log(`ERROR (${ctx}): ${err instanceof Error ? err.message : String(err)}`);
+
+function resetListView() {
+  state.tasks = [];
+  state.labels = [];
+  state.scoresByTaskId = {};
+  state.cutoff = 0.5;
+  state.selectedTab = "all";
+  state.progress = null;
+}
+
+async function runAbortable(ctx: string, fn: (signal: AbortSignal) => Promise<void>) {
+  abort?.abort();
+  abort = new AbortController();
+  try {
+    await fn(abort.signal);
+  } catch (err) {
+    if ((err as Error).name !== "AbortError") logError(ctx, err);
+  }
+}
+
+// --- Actions ---
+
+const loadListItems = (list: TodoList) =>
+  runAbortable("fetch items", async (signal) => {
+    resetListView();
+
+    // 1. Hydrate preserved state from IndexedDB immediately
+    const saved = await get<PersistedListState>(idbListKey(list.id)).catch(() => undefined);
+    if (signal.aborted) return;
+
+    if (saved) {
+      state.tasks = saved.tasks ?? [];
+      state.labels = saved.labels ?? [];
+      state.scoresByTaskId = saved.scoresByTaskId ?? {};
+      state.cutoff = typeof saved.cutoff === "number" ? saved.cutoff : 0.5;
+      state.selectedTab = saved.selectedTab || "all";
+      const doneCount = state.tasks.filter((t) => t.status === "completed").length;
+      log(
+        `Cache: restored ${state.tasks.length} item(s) (${doneCount} done), ${state.labels.length} category(ies) for "${list.displayName}".`
+      );
+    }
+
+    // 2. Sync fresh open items from Graph and merge without losing categories, scores, or done items
+    log(`Fetch: syncing open items for "${list.displayName}"...`);
+    const fresh = await fetchOpenTasks(list.id, signal);
+    state.tasks = saved ? mergeTasks(saved.tasks ?? [], fresh) : fresh;
+    persistCurrentList();
+    log(
+      `Fetch: synced ${fresh.length} open item(s) from "${list.displayName}" (${state.tasks.length} total displayed).`
+    );
+  });
+
+const loadLists = () =>
+  runAbortable("fetch lists", async (signal) => {
+    state.lists = [];
+    state.selectedListIdx = 0;
+    resetListView();
+    log("Fetch: loading To Do lists...");
+
+    const [lists, savedListId] = await Promise.all([
+      fetchTodoLists(signal),
+      get<string>(IDB_SELECTED_LIST).catch(() => undefined),
+    ]);
+    state.lists = lists;
+
+    let idx = savedListId ? lists.findIndex((l) => l.id === savedListId) : -1;
+    if (idx < 0) idx = Math.max(0, lists.findIndex((l) => l.wellknownListName === "defaultList"));
+    state.selectedListIdx = idx;
+    log(`Fetch: found ${lists.length} list(s).`);
+
+    if (lists[idx]) await loadListItems(lists[idx]);
+  });
+
+async function runCategorize() {
+  const key = state.geminiKey.trim();
+  const list = currentList();
+  if (!key || !list || !state.tasks.length) return;
+
+  state.busy = true;
+  paint();
+  try {
+    await runAbortable("categorize", async (signal) => {
+      log(`Categorize: proposing categories with gemini-4-hydrogen for ${state.tasks.length} tasks...`);
+      const labels = await proposeLabels(state.tasks, key, signal);
+      state.labels = labels;
+      state.scoresByTaskId = {};
+      state.selectedTab = "all";
+      persistCurrentList();
+      log(
+        `Categorize: proposed ${labels.length} categories (${labels.map((l) => l.name).join(", ")}). Click Sort to score items.`
+      );
+    });
+  } finally {
+    state.busy = false;
+    state.progress = null;
+    paint();
+  }
+}
+
+async function runSort() {
+  const key = state.geminiKey.trim();
+  const list = currentList();
+  if (!key || !list || !state.tasks.length || !state.labels.length) return;
+
+  state.busy = true;
+  state.scoresByTaskId = {};
+  if (state.selectedTab === "all") state.selectedTab = "label_0";
+  paint();
+  try {
+    await runAbortable("sort", async (signal) => {
+      log(`Sort: scoring ${state.tasks.length} tasks across ${state.labels.length} categories with gemini-decision-2...`);
+      await scoreTasksAcrossLabels(
+        state.tasks,
+        state.labels,
+        key,
+        signal,
+        (taskId, scores, d, tot) => {
+          state.scoresByTaskId = { ...state.scoresByTaskId, [taskId]: scores };
+          state.progress = `Sorting ${d}/${tot} tasks with gemini-decision-2...`;
+          paint();
+        }
+      );
+      log(`Sort: scored ${state.tasks.length} tasks across ${state.labels.length} categories.`);
+    });
+  } finally {
+    state.busy = false;
+    state.progress = null;
+    persistCurrentList();
+    paint();
+  }
+}
+
+async function toggleTask(task: TodoTask) {
+  const list = currentList();
+  if (!list || state.togglingIds.has(task.id)) return;
+
+  const next = task.status === "completed" ? "notStarted" : "completed";
+  state.togglingIds.add(task.id);
+  paint();
+  try {
+    const updated = await patchTaskStatus(list.id, task.id, next);
+    task.status = updated.status ?? next;
+    if (updated.lastModifiedDateTime) task.lastModifiedDateTime = updated.lastModifiedDateTime;
+    persistCurrentList();
+    log(`Marked ${next === "completed" ? "done" : "open"}: "${task.title || "(untitled)"}"`);
+  } catch (err) {
+    logError("toggle task", err);
+  } finally {
+    state.togglingIds.delete(task.id);
+    paint();
+  }
+}
+
+async function toggleChecklistItem(
+  task: TodoTask,
+  item: NonNullable<TodoTask["checklistItems"]>[number]
+) {
+  const list = currentList();
+  const key = `${task.id}:${item.id}`;
+  if (!list || state.togglingIds.has(key)) return;
+
+  const next = !item.isChecked;
+  state.togglingIds.add(key);
+  paint();
+  try {
+    const updated = await patchChecklistItem(list.id, task.id, item.id, next);
+    item.isChecked = updated.isChecked ?? next;
+    persistCurrentList();
+    log(`Marked step ${item.isChecked ? "done" : "open"}: "${item.displayName}"`);
+  } catch (err) {
+    logError("toggle step", err);
+  } finally {
+    state.togglingIds.delete(key);
+    paint();
+  }
+}
+
+function toggleAuth() {
+  if (!state.signedIn) {
+    log("Auth: redirecting to Microsoft sign-in...");
+    startSignIn();
+    return;
+  }
+  abort?.abort();
+  clearTokens();
+  state.signedIn = false;
+  state.lists = [];
+  state.selectedListIdx = 0;
+  resetListView();
   log("Auth: signed out.");
 }
 
-async function handleOAuthCallback(): Promise<boolean> {
-  const params = new URLSearchParams(window.location.search);
-  const error = params.get("error");
-  const code = params.get("code");
-  const state = params.get("state");
+// --- Templates ---
 
-  if (!error && !code) return false;
-  window.history.replaceState({}, document.title, window.location.pathname);
-
-  if (error) {
-    logError("auth", params.get("error_description") || error);
-    return false;
-  }
-
-  const saved = sessionStorage.getItem(PKCE_KEY);
-  sessionStorage.removeItem(PKCE_KEY);
-  if (!saved) {
-    logError("auth", "Missing PKCE session state. Try signing in again.");
-    return false;
-  }
-
-  const { verifier, state: expectedState } = JSON.parse(saved) as {
-    verifier: string;
-    state: string;
-  };
-  if (state !== expectedState) {
-    logError("auth", "OAuth state mismatch. Try signing in again.");
-    return false;
-  }
-
-  log("Auth: exchanging authorization code for tokens...");
-  try {
-    const data = await postToken({
-      client_id: CLIENT_ID,
-      grant_type: "authorization_code",
-      code: code!,
-      redirect_uri: REDIRECT_URI,
-      code_verifier: verifier,
-      scope: SCOPES,
-    });
-    saveTokens({
-      accessToken: data.access_token,
-      refreshToken: data.refresh_token ?? null,
-      expiresAt: Date.now() + (data.expires_in ?? 3600) * 1000,
-      scope: data.scope,
-    });
-    updateControlsUI();
-    log(`Auth: signed in (scopes: ${data.scope ?? "unknown"}).`);
-    return true;
-  } catch (err) {
-    logError("auth", err);
-    return false;
-  }
-}
-
-async function getAccessToken(forceRefresh = false): Promise<string> {
-  const tokens = loadTokens();
-  if (!tokens?.accessToken) throw new Error("Not signed in.");
-
-  if (!forceRefresh && Date.now() < tokens.expiresAt - 60_000) {
-    return tokens.accessToken;
-  }
-  if (!tokens.refreshToken) {
-    throw new Error("Session expired. Please sign in again.");
-  }
-
-  log("Auth: refreshing access token...");
-  const data = await postToken({
-    client_id: CLIENT_ID,
-    grant_type: "refresh_token",
-    refresh_token: tokens.refreshToken,
-    scope: SCOPES,
-  });
-
-  const updated: StoredTokens = {
-    accessToken: data.access_token,
-    refreshToken: data.refresh_token ?? tokens.refreshToken,
-    expiresAt: Date.now() + (data.expires_in ?? 3600) * 1000,
-    scope: data.scope ?? tokens.scope,
-  };
-  saveTokens(updated);
-  updateControlsUI();
-  log(`Auth: token refreshed (expires ${new Date(updated.expiresAt).toLocaleTimeString()}).`);
-  return updated.accessToken;
-}
-
-// --- Microsoft Graph ---
-
-async function graphRequest<T>(
-  url: string,
-  options: RequestInit & { signal?: AbortSignal } = {}
-): Promise<T> {
-  let token = await getAccessToken(false);
-  const doFetch = (t: string) =>
-    fetch(url, {
-      ...options,
-      headers: {
-        ...options.headers,
-        Authorization: `Bearer ${t}`,
-      },
-    });
-
-  let res = await doFetch(token);
-  if (res.status === 401 && loadTokens()?.refreshToken) {
-    token = await getAccessToken(true);
-    res = await doFetch(token);
-  }
-
-  const data = await res.json();
-  if (!res.ok) {
-    const graphMsg = [data.error?.code, data.error?.message].filter(Boolean).join(": ");
-    if (res.status === 403 && options.method === "PATCH") {
-      const granted = loadTokens()?.scope || "none/unknown";
-      throw new Error(
-        `403 (${graphMsg || "Forbidden"}) — granted scopes: [${granted}]. Sign out and sign in to grant Tasks.ReadWrite.`
-      );
-    }
-    throw new Error(graphMsg || `HTTP ${res.status}`);
-  }
-  return data as T;
-}
-
-function graphGet<T>(url: string, signal: AbortSignal): Promise<T> {
-  return graphRequest<T>(url, { signal });
-}
-
-async function fetchAllPages<T>(initialUrl: string, signal: AbortSignal): Promise<T[]> {
-  const items: T[] = [];
-  let nextUrl: string | undefined = initialUrl;
-
-  while (nextUrl) {
-    const page: ODataPage<T> = await graphGet<ODataPage<T>>(nextUrl, signal);
-    if (page.value) items.push(...page.value);
-    nextUrl = page["@odata.nextLink"];
-  }
-
-  return items;
-}
-
-async function toggleTaskStatus(task: TodoTask): Promise<void> {
-  if (!loadedList) return;
-  const nextStatus = task.status === "completed" ? "notStarted" : "completed";
-  const label = nextStatus === "completed" ? "done" : "open";
-  const url = `${GRAPH_BASE}/me/todo/lists/${encodeURIComponent(loadedList.id)}/tasks/${encodeURIComponent(task.id)}`;
-  const updated = await graphRequest<TodoTask>(url, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ status: nextStatus }),
-  });
-  task.status = updated.status ?? nextStatus;
-  if (updated.lastModifiedDateTime) {
-    task.lastModifiedDateTime = updated.lastModifiedDateTime;
-  }
-  log(`Marked ${label}: "${task.title || "(untitled)"}"`);
-}
-
-// --- Gemini API (Hydrogen + Decisions 2) ---
-
-function formatTaskForModel(task: TodoTask): string {
-  const parts = [`Title: ${task.title || "(untitled)"}`];
-  if (task.checklistItems?.length) {
-    const steps = task.checklistItems
-      .map((c) => `${c.isChecked ? "[x]" : "[ ]"} ${c.displayName}`)
-      .join("; ");
-    parts.push(`Checklist: ${steps}`);
-  }
+const taskTemplate = ({ task, score }: { task: TodoTask; score?: string }) => {
+  const done = task.status === "completed";
   const notes = task.body?.content?.trim();
-  if (notes) {
-    parts.push(`Notes: ${notes.slice(0, 500)}`);
-  }
-  return parts.join("\n");
-}
+  const timeText = relativeTime(task.lastModifiedDateTime);
+  const updatedTitle = task.lastModifiedDateTime
+    ? `Last updated: ${new Date(task.lastModifiedDateTime).toLocaleString()}`
+    : "";
 
-async function proposeLabels(
-  tasks: TodoTask[],
-  apiKey: string,
-  signal: AbortSignal
-): Promise<ProposedLabel[]> {
-  const taskListText = tasks.map((t, i) => `${i + 1}. ${formatTaskForModel(t)}`).join("\n\n");
-  const prompt = [
-    "Analyze these to-do tasks and propose 4 to 8 clear, distinct classification labels (with a brief 1-sentence description for each) to organize them into meaningful groups.",
-    "Rules:",
-    "- Each label must have a singular, atomic focus (one clear concept per group).",
-    "- Never use compound group names that combine two concepts (do not use '&', 'and', '/', or commas — e.g. avoid 'Research & Learning' or 'Personal & Errands').",
-    "- Keep each label name to 1–2 words.",
-    "",
-    "Tasks:",
-    taskListText,
-  ].join("\n");
+  return html`<li class=${done ? "task-item is-done" : "task-item"}>
+<div class="task-header">
+<button type="button" class="done-circle" aria-pressed=${String(done)} title=${done ? "Mark as open" : "Mark as done"} ?disabled=${state.togglingIds.has(task.id)} @click=${() => toggleTask(task)}>${done ? "✓" : ""}</button>
+<span class="task-title">${linkify(task.title || "(untitled)")}</span>
+${timeText || score ? html`<span class="task-meta">${timeText ? html`<span class="task-time" title=${updatedTitle}>${timeText}</span>` : nothing}${timeText && score ? html`<span class="task-sep">·</span>` : nothing}${score ? html`<span class="task-score">${score}</span>` : nothing}</span>` : nothing}
+</div>
+${task.checklistItems?.length ? html`<ul class="task-checklist">${task.checklistItems.map((c) => html`<li class=${c.isChecked ? "step-item is-done" : "step-item"}><button type="button" class="done-circle small" aria-pressed=${String(c.isChecked)} title=${c.isChecked ? "Mark step open" : "Mark step done"} ?disabled=${state.togglingIds.has(`${task.id}:${c.id}`)} @click=${() => toggleChecklistItem(task, c)}>${c.isChecked ? "✓" : ""}</button><span class="step-title">${linkify(c.displayName)}</span></li>`)}</ul>` : nothing}
+${notes ? html`<pre class="task-notes">${linkify(notes)}</pre>` : nothing}
+</li>`;
+};
 
-  const res = await fetch(`${GEMINI_BASE}/models/gemini-4-hydrogen:generateContent`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-goog-api-key": apiKey,
-    },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: {
-        thinkingConfig: { thinkingLevel: "low" },
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: "OBJECT",
-          properties: {
-            labels: {
-              type: "ARRAY",
-              items: {
-                type: "OBJECT",
-                properties: {
-                  name: { type: "STRING" },
-                  description: { type: "STRING" },
-                },
-                required: ["name", "description"],
-              },
-            },
-          },
-          required: ["labels"],
-        },
-      },
-    }),
-    signal,
-  });
+const appTemplate = () => {
+  const list = currentList();
+  const tabs = list ? getTabs() : [];
+  const activeTab = tabs.find((t) => t.key === state.selectedTab) ?? tabs.at(-1);
+  const canCategorize = state.signedIn && !state.busy && state.tasks.length > 0 && Boolean(state.geminiKey.trim());
+  const canSort = canCategorize && state.labels.length > 0;
 
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(data.error?.message || `Hydrogen HTTP ${res.status}`);
-  }
-
-  const parts = (data.candidates?.[0]?.content?.parts ?? []) as Array<{
-    text?: string;
-    thought?: boolean;
-  }>;
-  const text = parts.find((p) => !p.thought && p.text)?.text;
-  if (!text) throw new Error("Hydrogen returned no label proposal.");
-
-  const parsed = JSON.parse(text) as { labels: ProposedLabel[] };
-  if (!Array.isArray(parsed.labels) || parsed.labels.length === 0) {
-    throw new Error("Hydrogen returned an empty label list.");
-  }
-  return parsed.labels;
-}
-
-async function scoreTaskAcrossLabels(
-  task: TodoTask,
-  labels: ProposedLabel[],
-  apiKey: string,
-  signal: AbortSignal
-): Promise<number[]> {
-  const questions: Record<string, { type: "noul"; instructions: string }> = {};
-  labels.forEach((lbl, idx) => {
-    questions[`label_${idx}`] = {
-      type: "noul",
-      instructions: `Does this to-do task belong in the category "${lbl.name}" (${lbl.description})?`,
-    };
-  });
-
-  const res = await fetch(`${GEMINI_BASE}/decisions`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-goog-api-key": apiKey,
-    },
-    body: JSON.stringify({
-      model: "gemini-decision-2",
-      input: formatTaskForModel(task),
-      questions,
-    }),
-    signal,
-  });
-
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(data.error?.message || `Decisions HTTP ${res.status}`);
-  }
-
-  const answers = (data.answers ?? {}) as Record<string, { noul?: number }>;
-  return labels.map((_, idx) => answers[`label_${idx}`]?.noul ?? 0);
-}
-
-async function classifyLoadedTasks() {
-  const apiKey = geminiKeyInput.value.trim();
-  if (!apiKey || loadedTasks.length === 0 || !loadedList) return;
-
-  activeAbort?.abort();
-  activeAbort = new AbortController();
-  const { signal } = activeAbort;
-
-  classifyBtn.disabled = true;
-
-  try {
-    log(`Classify: proposing labels with gemini-4-hydrogen for ${loadedTasks.length} tasks...`);
-    const labels = await proposeLabels(loadedTasks, apiKey, signal);
-    log(`Classify: proposed ${labels.length} labels (${labels.map((l) => l.name).join(", ")}).`);
-
-    const scores: number[][] = new Array(loadedTasks.length);
-    let completed = 0;
-    let nextIndex = 0;
-    const concurrency = Math.min(6, loadedTasks.length);
-
-    const worker = async () => {
-      while (nextIndex < loadedTasks.length) {
-        const idx = nextIndex++;
-        scores[idx] = await scoreTaskAcrossLabels(loadedTasks[idx], labels, apiKey, signal);
-        completed++;
-        logSummary.textContent = `Classifying ${completed}/${loadedTasks.length} tasks with gemini-decision-2...`;
-      }
-    };
-
-    await Promise.all(Array.from({ length: concurrency }, () => worker()));
-
-    latestClassification = {
-      labels,
-      tasks: loadedTasks,
-      scores,
-    };
-    selectedTabKey = "label_0";
-
-    renderTasksView();
-    log(`Classify: scored ${loadedTasks.length} tasks across ${labels.length} labels.`);
-  } catch (err) {
-    if ((err as Error).name !== "AbortError") {
-      logError("classify", err);
+  return html`<header class="app-header">
+<div class="header-left">
+<select aria-label="To Do List" ?disabled=${!state.signedIn || !state.lists.length} .value=${String(state.selectedListIdx)} @change=${(e: Event) => {
+    state.selectedListIdx = Number((e.target as HTMLSelectElement).value);
+    const chosen = currentList();
+    if (chosen) {
+      void set(IDB_SELECTED_LIST, chosen.id).catch(() => {});
+      loadListItems(chosen);
     }
-  } finally {
-    updateControlsUI();
-  }
-}
-
-// --- UI Rendering ---
-
-function formatRelativeTime(iso?: string): string {
-  if (!iso) return "";
-  const diffMs = Date.now() - new Date(iso).getTime();
-  if (Number.isNaN(diffMs)) return "";
-  const sec = Math.max(0, Math.floor(diffMs / 1000));
-  if (sec < 60) return "just now";
-  const min = Math.floor(sec / 60);
-  if (min < 60) return `${min}m ago`;
-  const hr = Math.floor(min / 60);
-  if (hr < 24) return `${hr}h ago`;
-  const day = Math.floor(hr / 24);
-  if (day < 30) return `${day}d ago`;
-  const mo = Math.floor(day / 30);
-  if (mo < 12) return `${mo}mo ago`;
-  return `${Math.floor(day / 365)}y ago`;
-}
-
-function renderTask(task: TodoTask, rank: number, scoreLabel?: string): HTMLLIElement {
-  const li = el("li");
-  li.className = "task-item";
-
-  const header = el("div");
-  header.className = "task-header";
-
-  const toggleBtn = el("button");
-  toggleBtn.type = "button";
-  toggleBtn.className = "done-circle";
-
-  const rankEl = el("span", `#${rank}`);
-  rankEl.className = "task-rank";
-
-  const titleEl = el("span", task.title || "(untitled)");
-  titleEl.className = "task-title";
-
-  const timeEl = el("span");
-  timeEl.className = "task-time";
-
-  const syncTaskState = () => {
-    const isDone = task.status === "completed";
-    li.classList.toggle("is-done", isDone);
-    toggleBtn.textContent = isDone ? "✓" : "";
-    toggleBtn.setAttribute("aria-pressed", String(isDone));
-    toggleBtn.title = isDone ? "Mark as open" : "Mark as done";
-    timeEl.textContent = formatRelativeTime(task.lastModifiedDateTime);
-    timeEl.title = task.lastModifiedDateTime
-      ? `Last updated: ${new Date(task.lastModifiedDateTime).toLocaleString()}`
-      : "";
-  };
-
-  toggleBtn.addEventListener("click", async () => {
-    toggleBtn.disabled = true;
+  }}>${state.lists.map((l, i) => html`<option value=${String(i)} ?selected=${i === state.selectedListIdx}>${l.displayName}</option>`)}</select>
+<input name="gemini-api-key-no-autofill" type="password" size="28" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" data-form-type="other" placeholder="Gemini API key" aria-label="Gemini API key" .value=${state.geminiKey} @input=${(e: Event) => {
+    state.geminiKey = (e.target as HTMLInputElement).value;
     try {
-      await toggleTaskStatus(task);
-      syncTaskState();
-      renderTasksView();
-    } catch (err) {
-      logError("toggle task", err);
-    } finally {
-      toggleBtn.disabled = false;
+      const trimmed = state.geminiKey.trim();
+      if (trimmed) localStorage.setItem(GEMINI_KEY_STORAGE, trimmed);
+      else localStorage.removeItem(GEMINI_KEY_STORAGE);
+    } catch {
+      // Ignore storage errors
     }
-  });
+    paint();
+  }} />
+<button type="button" ?disabled=${!canCategorize} @click=${runCategorize}>Categorize</button>
+<button type="button" ?disabled=${!canSort} @click=${runSort}>Sort</button>
+<label class="header-slider">Cutoff <input type="range" min="0" max="1" step="0.01" .value=${String(state.cutoff)} @input=${(e: Event) => {
+    state.cutoff = Number((e.target as HTMLInputElement).value);
+    paint();
+    schedulePersist();
+  }} /> <span>${state.cutoff.toFixed(2)}</span></label>
+</div>
+<div class="header-right">
+<button type="button" ?disabled=${!state.signedIn} @click=${() => (list ? loadListItems(list) : loadLists())}>Reload</button>
+<button type="button" @click=${toggleAuth}>${state.signedIn ? "Sign out" : "Sign in"}</button>
+</div>
+</header>
+<main class="app-main">
+${list && activeTab ? html`<div class="group-controls">
+<div class="tab-bar" role="tablist">${tabs.map((t) => html`<button type="button" role="tab" title=${t.description} aria-selected=${String(t.key === activeTab.key)} @click=${() => {
+    state.selectedTab = t.key;
+    persistCurrentList();
+    paint();
+  }}>${t.title}</button>`)}</div>
+</div>
+<div role="tabpanel">${activeTab.items.length ? html`<ol class="task-list">${activeTab.items.map((item) => taskTemplate(item))}</ol>` : html`<p>(No items.)</p>`}</div>` : nothing}
+</main>
+<footer class="app-footer">
+<details class="log-drawer" @toggle=${(e: Event) => {
+    const d = e.target as HTMLDetailsElement;
+    const pre = d.querySelector<HTMLPreElement>(".log-list");
+    if (d.open && pre) pre.scrollTop = pre.scrollHeight;
+  }}>
+<summary>${state.progress ?? state.logs.at(-1) ?? "Idle."}</summary>
+<pre class="log-list">${state.logs.join("\n")}</pre>
+</details>
+</footer>`;
+};
 
-  syncTaskState();
+// --- Bootstrap ---
 
-  header.appendChild(toggleBtn);
-  header.appendChild(rankEl);
-  if (scoreLabel) {
-    const scoreEl = el("span", scoreLabel);
-    scoreEl.className = "task-score";
-    header.appendChild(scoreEl);
-  }
-  header.appendChild(titleEl);
-  header.appendChild(timeEl);
-  li.appendChild(header);
+paint();
 
-  if (task.checklistItems?.length) {
-    const ul = el("ul");
-    ul.className = "task-checklist";
-    for (const c of task.checklistItems) {
-      ul.appendChild(el("li", `${c.isChecked ? "[x]" : "[ ]"} ${c.displayName}`));
-    }
-    li.appendChild(ul);
-  }
-
-  const notes = task.body?.content?.trim();
-  if (notes) {
-    const pre = el("pre", notes);
-    pre.className = "task-notes";
-    li.appendChild(pre);
-  }
-
-  return li;
-}
-
-function renderTasksView() {
-  tasksSection.textContent = "";
-  if (!loadedList) return;
-
-  const controls = el("div");
-  controls.className = "group-controls";
-
-  const tabBar = el("div");
-  tabBar.className = "tab-bar";
-  tabBar.setAttribute("role", "tablist");
-  controls.appendChild(tabBar);
-
-  let valueSpan: HTMLSpanElement | null = null;
-  if (latestClassification) {
-    const sliderRow = el("p");
-    sliderRow.className = "slider-row";
-    const labelEl = el("label", "Cutoff confidence: ");
-    const slider = el("input");
-    slider.type = "range";
-    slider.min = "0";
-    slider.max = "1";
-    slider.step = "0.01";
-    slider.value = String(cutoffConfidence);
-    valueSpan = el("span", cutoffConfidence.toFixed(2));
-    labelEl.appendChild(slider);
-    labelEl.appendChild(document.createTextNode(" "));
-    labelEl.appendChild(valueSpan);
-    sliderRow.appendChild(labelEl);
-    controls.appendChild(sliderRow);
-
-    slider.addEventListener("input", () => {
-      cutoffConfidence = Number(slider.value);
-      renderContent();
-    });
-  }
-
-  tasksSection.appendChild(controls);
-
-  const panel = el("div");
-  panel.setAttribute("role", "tabpanel");
-  tasksSection.appendChild(panel);
-
-  const renderContent = () => {
-    if (valueSpan) valueSpan.textContent = cutoffConfidence.toFixed(2);
-
-    type TabDef = { key: string; title: string; description: string };
-    const tabDefs: TabDef[] = [];
-    let groupEntries: Array<Array<{ task: TodoTask; taskIdx: number; fit: number }>> = [];
-    let uncategorized: Array<{ task: TodoTask; taskIdx: number; fit: number }> = [];
-
-    if (latestClassification) {
-      const { labels, tasks, scores } = latestClassification;
-      const matchedTaskIndices = new Set<number>();
-
-      groupEntries = labels.map((_, labelIdx) => {
-        const entries = tasks
-          .map((task, taskIdx) => ({ task, taskIdx, fit: scores[taskIdx][labelIdx] }))
-          .filter((e) => e.fit >= cutoffConfidence)
-          .sort((a, b) => b.fit - a.fit);
-        for (const e of entries) matchedTaskIndices.add(e.taskIdx);
-        return entries;
-      });
-
-      uncategorized = tasks
-        .map((task, taskIdx) => ({
-          task,
-          taskIdx,
-          fit: Math.max(...scores[taskIdx]),
-        }))
-        .filter((e) => !matchedTaskIndices.has(e.taskIdx))
-        .sort((a, b) => b.fit - a.fit);
-
-      labels.forEach((lbl, idx) => {
-        tabDefs.push({
-          key: `label_${idx}`,
-          title: `${lbl.name} (${groupEntries[idx].length})`,
-          description: lbl.description,
-        });
-      });
-
-      tabDefs.push({
-        key: "uncategorized",
-        title: `Uncategorized (${uncategorized.length})`,
-        description: "Items whose highest fit across all labels is below the cutoff.",
-      });
-    }
-
-    tabDefs.push({
-      key: "all",
-      title: `All (${loadedTasks.length})`,
-      description: "All open items in this list (ungrouped).",
-    });
-
-    if (!tabDefs.some((t) => t.key === selectedTabKey)) {
-      selectedTabKey = "all";
-    }
-
-    tabBar.textContent = "";
-    for (const tab of tabDefs) {
-      const btn = el("button", tab.title);
-      btn.type = "button";
-      btn.title = tab.description;
-      btn.setAttribute("role", "tab");
-      btn.setAttribute("aria-selected", String(selectedTabKey === tab.key));
-      btn.addEventListener("click", () => {
-        selectedTabKey = tab.key;
-        renderContent();
-      });
-      tabBar.appendChild(btn);
-    }
-
-    panel.textContent = "";
-
-    if (selectedTabKey === "all") {
-      if (loadedTasks.length === 0) {
-        panel.appendChild(el("p", "(No open items.)"));
-      } else {
-        const ol = el("ol");
-        ol.className = "task-list";
-        loadedTasks.forEach((task, idx) => ol.appendChild(renderTask(task, idx + 1)));
-        panel.appendChild(ol);
-      }
-      return;
-    }
-
-    const isUncategorized = selectedTabKey === "uncategorized";
-    const labelIdx = isUncategorized ? -1 : Number(selectedTabKey.replace("label_", ""));
-    const entries = isUncategorized ? uncategorized : groupEntries[labelIdx] ?? [];
-
-    if (entries.length === 0) {
-      panel.appendChild(el("p", "(No items.)"));
-    } else {
-      const ol = el("ol");
-      ol.className = "task-list";
-      entries.forEach((e, idx) => {
-        const scoreLabel = isUncategorized ? `max ${e.fit.toFixed(2)}` : e.fit.toFixed(2);
-        ol.appendChild(renderTask(e.task, idx + 1, scoreLabel));
-      });
-      panel.appendChild(ol);
-    }
-  };
-
-  renderContent();
-}
-
-async function fetchOpenItems(list: TodoList) {
-  activeAbort?.abort();
-  activeAbort = new AbortController();
-  const { signal } = activeAbort;
-
-  tasksSection.textContent = "";
-  loadedList = null;
-  loadedTasks = [];
-  latestClassification = null;
-  selectedTabKey = "all";
-  updateControlsUI();
-  log(`Fetch: loading open items for "${list.displayName}"...`);
-
-  try {
-    const listId = encodeURIComponent(list.id);
-    const filter = encodeURIComponent("status ne 'completed'");
-    const tasks = await fetchAllPages<TodoTask>(
-      `${GRAPH_BASE}/me/todo/lists/${listId}/tasks?$filter=${filter}&$top=1000&$expand=checklistItems,linkedResources`,
-      signal
-    );
-
-    for (const task of tasks) {
-      if (task["checklistItems@odata.nextLink"]) {
-        const extra = await fetchAllPages<ChecklistItem>(
-          task["checklistItems@odata.nextLink"],
-          signal
-        );
-        task.checklistItems = [...(task.checklistItems ?? []), ...extra];
-      }
-      if (task["linkedResources@odata.nextLink"]) {
-        const extra = await fetchAllPages<unknown>(
-          task["linkedResources@odata.nextLink"],
-          signal
-        );
-        task.linkedResources = [...(task.linkedResources ?? []), ...extra];
-      }
-      if (task.hasAttachments) {
-        task.attachments = await fetchAllPages<unknown>(
-          `${GRAPH_BASE}/me/todo/lists/${listId}/tasks/${encodeURIComponent(task.id)}/attachments`,
-          signal
-        );
-      }
-    }
-
-    loadedList = list;
-    loadedTasks = tasks;
-    updateControlsUI();
-    renderTasksView();
-    log(`Fetch: loaded ${tasks.length} open item(s) from "${list.displayName}".`);
-  } catch (err) {
-    if ((err as Error).name !== "AbortError") {
-      logError("fetch items", err);
-    }
-  }
-}
-
-async function fetchLists() {
-  activeAbort?.abort();
-  activeAbort = new AbortController();
-
-  allLists = [];
-  listSelect.textContent = "";
-  tasksSection.textContent = "";
-  loadedList = null;
-  loadedTasks = [];
-  latestClassification = null;
-  selectedTabKey = "all";
-  updateControlsUI();
-  log("Fetch: loading To Do lists...");
-
-  try {
-    const lists = await fetchAllPages<TodoList>(
-      `${GRAPH_BASE}/me/todo/lists?$top=100`,
-      activeAbort.signal
-    );
-
-    allLists = lists;
-    lists.forEach((list, idx) => {
-      const opt = el("option", list.displayName);
-      opt.value = String(idx);
-      listSelect.appendChild(opt);
-    });
-    updateControlsUI();
-    log(`Fetch: found ${lists.length} list(s).`);
-
-    if (lists.length > 0) {
-      const defaultIdx = Math.max(
-        0,
-        lists.findIndex((l) => l.wellknownListName === "defaultList")
-      );
-      listSelect.value = String(defaultIdx);
-      await fetchOpenItems(lists[defaultIdx]);
-    }
-  } catch (err) {
-    if ((err as Error).name !== "AbortError") {
-      logError("fetch lists", err);
-    }
-  }
-}
-
-// --- Init ---
-
-try {
-  const savedKey = localStorage.getItem(GEMINI_KEY_STORAGE);
-  if (savedKey) geminiKeyInput.value = savedKey;
-} catch {
-  // Ignore storage errors
-}
-
-geminiKeyInput.addEventListener("input", () => {
-  const val = geminiKeyInput.value.trim();
-  try {
-    if (val) localStorage.setItem(GEMINI_KEY_STORAGE, val);
-    else localStorage.removeItem(GEMINI_KEY_STORAGE);
-  } catch {
-    // Ignore storage errors
-  }
-  updateControlsUI();
-});
-
-reloadBtn.addEventListener("click", () => {
-  if (loadedList) fetchOpenItems(loadedList);
-  else fetchLists();
-});
-
-listSelect.addEventListener("change", () => {
-  const chosen = allLists[Number(listSelect.value)];
-  if (chosen) fetchOpenItems(chosen);
-});
-
-classifyBtn.addEventListener("click", classifyLoadedTasks);
-
-authBtn.addEventListener("click", () => {
-  if (loadTokens()?.accessToken) signOut();
-  else signIn();
-});
-
-updateControlsUI();
-handleOAuthCallback().then((signedInFromRedirect) => {
-  const tokens = loadTokens();
-  if (signedInFromRedirect || tokens?.accessToken) {
-    if (!signedInFromRedirect && tokens) {
-      const scopeInfo = tokens.scope ?? "unknown";
+handleOAuthCallback()
+  .then((fresh) => {
+    const tokens = fresh ?? getStoredTokens();
+    state.signedIn = Boolean(tokens?.accessToken);
+    if (tokens?.accessToken) {
       log(
-        `Auth: restored session (expires ${new Date(tokens.expiresAt).toLocaleTimeString()}, scopes: ${scopeInfo}).`
+        fresh
+          ? `Auth: signed in (scopes: ${tokens.scope ?? "unknown"}).`
+          : `Auth: restored session (expires ${new Date(tokens.expiresAt).toLocaleTimeString()}, scopes: ${tokens.scope ?? "unknown"}).`
       );
+      loadLists();
+    } else {
+      log("Auth: not signed in.");
     }
-    fetchLists();
-  } else {
-    log("Auth: not signed in.");
-  }
-});
+  })
+  .catch((err) => logError("auth", err));
